@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RD-Agent-Win · Factor Research Console</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%2324d6a5%27/%3E%3Ctext x=%2732%27 y=%2744%27 text-anchor=%27middle%27 font-size=%2740%27 font-family=%27Arial%27 font-weight=%27bold%27 fill=%27%2305100d%27%3ER%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">R</div>
+        <div>
+          <strong>RD-Agent-Win</strong>
+          <span>Factor Research Console</span>
+        </div>
+      </div>
+
+      <section class="launch-card">
+        <div class="section-title">新建实验</div>
+        <form id="launchForm">
+          <label>
+            模式
+            <select id="mode">
+              <option value="demo">合成数据演示</option>
+              <option value="mine">真实数据挖掘</option>
+            </select>
+          </label>
+          <label id="dataField" class="hidden">
+            数据文件
+            <input id="dataPath" type="text" placeholder="C:\path\to\panel.csv">
+          </label>
+          <div class="form-row">
+            <label>
+              轮数
+              <input id="rounds" type="number" min="1" max="50" value="3">
+            </label>
+            <label>
+              每轮候选
+              <input id="batchSize" type="number" min="1" max="30" value="5">
+            </label>
+          </div>
+          <label class="check-row">
+            <input id="useLlm" type="checkbox">
+            <span>使用 LLM 提议</span>
+          </label>
+          <label id="providerField" class="hidden">
+            服务商
+            <select id="provider">
+              <option value="auto">自动识别</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="openai">OpenAI 兼容</option>
+            </select>
+          </label>
+          <button id="launchBtn" class="primary-btn" type="submit">启动实验</button>
+        </form>
+        <div id="jobStatus" class="job-status hidden"></div>
+      </section>
+
+      <section class="runs-panel">
+        <div class="section-title">
+          运行记录
+          <button id="refreshRuns" class="text-btn" type="button">刷新</button>
+        </div>
+        <div id="runList" class="run-list"></div>
+      </section>
+    </aside>
+
+    <main class="main-content">
+      <header class="hero">
+        <div>
+          <div class="eyebrow">FACTOR RESEARCH WORKSPACE</div>
+          <h1 id="runTitle">选择一次运行</h1>
+          <p id="runMeta" class="run-meta">从左侧运行记录中选择，或启动一个新实验。</p>
+        </div>
+        <button id="reloadRun" class="ghost-btn" type="button">重新加载</button>
+      </header>
+
+      <section id="kpiGrid" class="kpi-grid"></section>
+
+      <section class="chart-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Top Factor Scores</h2>
+              <p>综合得分最高的候选因子</p>
+            </div>
+          </div>
+          <div id="scoreBars" class="bar-chart empty-state">暂无数据</div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>IC：训练 / 验证 / 测试</h2>
+              <p>Top 因子的 Rank IC 对比</p>
+            </div>
+          </div>
+          <div id="icChart" class="ic-chart empty-state">暂无数据</div>
+        </article>
+      </section>
+
+      <section class="panel wide-panel">
+        <div class="panel-head">
+          <div>
+            <h2>最佳因子多空累计收益</h2>
+            <p>按每日横截面 Top 20% 减 Bottom 20% 的简化多空收益累计</p>
+          </div>
+          <div id="seriesLegend" class="legend"></div>
+        </div>
+        <div id="equityChart" class="line-chart empty-state">暂无最佳因子序列</div>
+      </section>
+
+      <section class="panel wide-panel">
+        <div class="panel-head">
+          <div>
+            <h2>因子排行榜</h2>
+            <p>可搜索、按得分排序</p>
+          </div>
+          <input id="tableSearch" class="search-input" type="search" placeholder="搜索因子 / 家族 / 公式">
+        </div>
+        <div class="table-wrap">
+          <table class="factor-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>因子</th>
+                <th>家族</th>
+                <th>方向</th>
+                <th>训练 IC</th>
+                <th>验证 IC</th>
+                <th>测试 IC</th>
+                <th>换手</th>
+                <th>得分</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="factorTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <details class="panel report-panel">
+        <summary>研究简报 / Markdown 原文</summary>
+        <pre id="summaryText"></pre>
+      </details>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -110,6 +110,13 @@ def cmd_mine(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ui(args: argparse.Namespace) -> int:
+    from .ui import serve_ui
+
+    serve_ui(runs_dir=args.runs_dir, port=args.port, open_browser=args.open)
+    return 0
+
+
 def _add_agent_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rounds", type=int, default=6, help="number of research rounds")
     parser.add_argument("--batch-size", type=int, default=8, help="candidates per round")
@@ -146,6 +153,12 @@ def build_parser() -> argparse.ArgumentParser:
     mine.add_argument("--data", required=True, help="CSV/Parquet path with date, instrument, close and optional OHLCV")
     _add_agent_args(mine)
     mine.set_defaults(func=cmd_mine)
+
+    ui = sub.add_parser("ui", help="start the local visual dashboard")
+    ui.add_argument("--port", type=int, default=8765)
+    ui.add_argument("--runs-dir", type=str, default="runs")
+    ui.add_argument("--open", action="store_true", help="open the dashboard in the default browser")
+    ui.set_defaults(func=cmd_ui)
 
     gen = sub.add_parser("generate-data", help="generate a Windows-friendly demo OHLCV CSV")
     gen.add_argument("--output", type=str, default="data/demo_ohlcv.csv")
