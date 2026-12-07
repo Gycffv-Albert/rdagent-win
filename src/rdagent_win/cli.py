@@ -39,7 +39,7 @@ def _new_output(prefix: str, output: str | None) -> Path:
 
 def _strategy(args: argparse.Namespace):
     if args.llm:
-        strategy = create_llm_strategy(model=args.model)
+        strategy = create_llm_strategy(model=args.model, provider=args.provider, api_base=args.api_base)
         if strategy is None:
             print("[warning] --llm requested but no API key was found; using deterministic mode.")
         return strategy or DeterministicProposalStrategy()
@@ -123,6 +123,8 @@ def _add_agent_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output", type=str, default=None, help="output directory")
     parser.add_argument("--llm", action="store_true", help="use an OpenAI-compatible LLM proposer")
     parser.add_argument("--model", type=str, default=None, help="LLM model name")
+    parser.add_argument("--provider", choices=["auto", "openai", "deepseek"], default="auto", help="LLM provider")
+    parser.add_argument("--api-base", type=str, default=None, help="OpenAI-compatible API base URL")
 
 
 def build_parser() -> argparse.ArgumentParser:

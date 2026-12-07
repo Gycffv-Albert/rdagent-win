@@ -193,11 +193,38 @@ class LLMProposalStrategy(DeterministicProposalStrategy):
         return selected[:batch_size]
 
 
-def create_llm_strategy(model: str | None = None) -> LLMProposalStrategy | None:
-    api_key = os.environ.get("RDAGENT_WIN_API_KEY") or os.environ.get("OPENAI_API_KEY")
+def create_llm_strategy(
+    model: str | None = None,
+    provider: str = "auto",
+    api_base: str | None = None,
+) -> LLMProposalStrategy | None:
+    """Create an OpenAI-compatible proposer, including native DeepSeek support.
+
+    Environment precedence:
+    - generic overrides: RDAGENT_WIN_API_KEY, RDAGENT_WIN_API_BASE, RDAGENT_WIN_MODEL
+    - DeepSeek: DEEPSEEK_API_KEY
+    - OpenAI-compatible: OPENAI_API_KEY, OPENAI_API_BASE, CHAT_MODEL
+    """
+    provider = provider.lower().strip()
+    if provider not in {"auto", "openai", "deepseek"}:
+        raise ValueError(f"Unsupported LLM provider: {provider}")
+
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY")
+    generic_key = os.environ.get("RDAGENT_WIN_API_KEY") or os.environ.get("OPENAI_API_KEY")
+
+    if provider == "deepseek" or (provider == "auto" and deepseek_key and not generic_key):
+        api_key = deepseek_key or generic_key
+        if not api_key:
+            return None
+        api_base = api_base or os.environ.get("RDAGENT_WIN_API_BASE") or "https://api.deepseek.com/v1"
+        model = model or os.environ.get("RDAGENT_WIN_MODEL") or "deepseek-chat"
+        return LLMProposalStrategy(model=model, api_base=api_base, api_key=api_key)
+
+    api_key = generic_key
     if not api_key:
         return None
-    api_base = os.environ.get("RDAGENT_WIN_API_BASE") or os.environ.get("OPENAI_API_BASE", "https://api.openai.com/v1")
+    api_base = api_base or os.environ.get("RDAGENT_WIN_API_BASE") or os.environ.get(
+        "OPENAI_API_BASE", "https://api.openai.com/v1"
+    )
     model = model or os.environ.get("RDAGENT_WIN_MODEL") or os.environ.get("CHAT_MODEL", "gpt-4o-mini")
     return LLMProposalStrategy(model=model, api_base=api_base, api_key=api_key)
-

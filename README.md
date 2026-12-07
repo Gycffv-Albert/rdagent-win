@@ -102,25 +102,61 @@ Parquet 同样支持：
 
 ## 可选 LLM 模式
 
-默认不需要任何 API。开启 LLM 候选生成：
+默认不需要任何 API。LLM 只负责从允许的因子家族和参数窗口中选择候选，不能注入或执行任意代码。
+
+### DeepSeek API
+
+推荐显式使用 DeepSeek：
+
+```powershell
+$env:DEEPSEEK_API_KEY = "sk-your-deepseek-key"
+.\run.cmd mine --data data\your_panel.csv --llm --provider deepseek
+```
+
+默认配置：
+
+```text
+API Base: https://api.deepseek.com/v1
+Model:    deepseek-chat
+```
+
+也可以指定推理模型：
+
+```powershell
+.\run.cmd mine --data data\your_panel.csv --llm --provider deepseek --model deepseek-reasoner
+```
+
+或者使用自定义兼容地址：
+
+```powershell
+.\run.cmd mine --data data\your_panel.csv --llm `
+  --provider deepseek `
+  --api-base "https://api.deepseek.com/v1" `
+  --model "deepseek-chat"
+```
+
+### OpenAI 或其他兼容服务
 
 ```powershell
 $env:RDAGENT_WIN_API_KEY = "your-key"
 $env:RDAGENT_WIN_API_BASE = "https://api.openai.com/v1"
 $env:RDAGENT_WIN_MODEL = "gpt-4o-mini"
-.\run.ps1 mine --data data\your_panel.csv --llm
+.\run.cmd mine --data data\your_panel.csv --llm --provider openai
 ```
 
-也兼容：
+也兼容以下变量：
 
 ```text
+RDAGENT_WIN_API_KEY
+RDAGENT_WIN_API_BASE
+RDAGENT_WIN_MODEL
 OPENAI_API_KEY
 OPENAI_API_BASE
 CHAT_MODEL
+DEEPSEEK_API_KEY
 ```
 
-LLM 只负责从允许的因子家族和参数窗口中选择候选，不能注入或执行任意代码。
-
+`--provider auto` 是默认值。只设置 `DEEPSEEK_API_KEY` 时，系统会自动选择 DeepSeek、`deepseek-chat` 和官方 API 地址。
 ## 因子家族
 
 当前内置：
@@ -211,6 +247,3 @@ rdagent-win demo
 - 不同市场阶段的稳健性检验；
 - 样本外滚动验证；
 - 容量、风控和合规约束。
-
-
-

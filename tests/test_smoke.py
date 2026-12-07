@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rdagent_win.agent import AgentConfig, run_research
 from rdagent_win.data import generate_demo_panel, load_panel
 from rdagent_win.evaluation import EvaluationConfig, evaluate_factor
 from rdagent_win.factors import FactorSpec, build_candidate_catalog, compute_factor
+from rdagent_win.proposal import create_llm_strategy
 
 
 class FactorAgentSmokeTest(unittest.TestCase):
@@ -48,6 +51,26 @@ class FactorAgentSmokeTest(unittest.TestCase):
         self.assertGreater(result.train.days, 0)
         self.assertGreater(result.valid.days, 0)
         self.assertGreater(result.test.days, 0)
+
+    def test_deepseek_strategy_detection(self) -> None:
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True):
+            strategy = create_llm_strategy()
+        self.assertIsNotNone(strategy)
+        self.assertEqual(strategy.model, "deepseek-chat")
+        self.assertEqual(strategy.api_base, "https://api.deepseek.com/v1")
+
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True):
+            strategy = create_llm_strategy(
+                provider="deepseek",
+                model="deepseek-reasoner",
+                api_base="https://example.test/v1",
+            )
+        self.assertIsNotNone(strategy)
+        self.assertEqual(strategy.model, "deepseek-reasoner")
+        self.assertEqual(strategy.api_base, "https://example.test/v1")
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(create_llm_strategy(provider="deepseek"))
 
     def test_end_to_end_run(self) -> None:
         output = self.root / "run"
