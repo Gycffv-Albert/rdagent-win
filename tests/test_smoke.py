@@ -70,6 +70,11 @@ class FactorAgentSmokeTest(unittest.TestCase):
         self.assertEqual(strategy.api_base, "https://example.test/v1")
 
         with patch.dict(os.environ, {}, clear=True):
+            strategy = create_llm_strategy(provider="deepseek", api_key="direct-key")
+        self.assertIsNotNone(strategy)
+        self.assertEqual(strategy.api_key, "direct-key")
+
+        with patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(create_llm_strategy(provider="deepseek"))
 
     def test_end_to_end_run(self) -> None:

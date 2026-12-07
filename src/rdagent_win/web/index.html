@@ -49,10 +49,14 @@
           <label id="providerField" class="hidden">
             服务商
             <select id="provider">
-              <option value="auto">自动识别</option>
-              <option value="deepseek">DeepSeek</option>
+              <option value="deepseek" selected>DeepSeek</option>
+              <option value="auto">自动识别环境变量</option>
               <option value="openai">OpenAI 兼容</option>
             </select>
+          </label>
+          <label id="apiKeyField" class="hidden">
+            API Key（仅本次运行）
+            <input id="apiKey" type="password" autocomplete="off" placeholder="留空则读取环境变量">
           </label>
           <button id="launchBtn" class="primary-btn" type="submit">启动实验</button>
         </form>

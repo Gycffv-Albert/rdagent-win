@@ -283,6 +283,7 @@ function updateFormVisibility() {
   const mine = $("mode").value === "mine";
   $("dataField").classList.toggle("hidden", !mine);
   $("providerField").classList.toggle("hidden", !$("useLlm").checked);
+  $("apiKeyField").classList.toggle("hidden", !$("useLlm").checked);
 }
 
 async function launchExperiment(event) {
@@ -294,6 +295,7 @@ async function launchExperiment(event) {
     batch_size: Number($("batchSize").value),
     llm: $("useLlm").checked,
     provider: $("provider").value,
+    api_key: $("apiKey").value.trim(),
   };
   $("launchBtn").disabled = true;
   $("launchBtn").textContent = "启动中...";
@@ -304,6 +306,7 @@ async function launchExperiment(event) {
       body: JSON.stringify(payload),
     });
     state.activeJobId = data.job.id;
+    $("apiKey").value = "";
     renderJob(data.job);
     pollJob();
   } catch (error) {

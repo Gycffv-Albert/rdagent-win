@@ -68,7 +68,7 @@ http://127.0.0.1:8765
 - 搜索和浏览完整因子排行榜；
 - 查看研究简报；
 - 在网页内直接启动合成数据演示或真实数据挖掘；
-- 可选 DeepSeek / OpenAI 兼容 LLM。
+- 可选 DeepSeek / OpenAI 兼容 LLM；勾选后可直接在网页输入 API Key，仅用于本次运行，不写入磁盘。
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -139,7 +139,18 @@ Parquet 同样支持：
 
 默认不需要任何 API。LLM 只负责从允许的因子家族和参数窗口中选择候选，不能注入或执行任意代码。
 
-### DeepSeek API
+### 在可视化界面中输入
+
+启动 `run_ui.cmd` 后，在左侧“新建实验”中：
+
+1. 勾选“使用 LLM 提议”；
+2. 服务商选择 `DeepSeek`；
+3. 在“API Key（仅本次运行）”中粘贴 Key；
+4. 点击“启动实验”。
+
+界面输入的 Key 只通过本机 `127.0.0.1` 发送给本地服务，不写入配置文件，也不会提交到 Git。提交后输入框会自动清空。
+
+### DeepSeek API（命令行）
 
 推荐显式使用 DeepSeek：
 

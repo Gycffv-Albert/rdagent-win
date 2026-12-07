@@ -238,6 +238,7 @@ class DashboardState:
                     model=payload.get("model") or None,
                     provider=str(payload.get("provider", "auto")),
                     api_base=payload.get("api_base") or None,
+                    api_key=payload.get("api_key") or None,
                 )
             strategy = strategy or DeterministicProposalStrategy()
             config = AgentConfig(rounds=rounds, batch_size=batch_size)
