@@ -232,6 +232,7 @@ class DashboardState:
                 source = str(Path(str(payload.get("data", ""))).expanduser())
             panel = load_panel(source)
 
+            include_neutralized = bool(payload.get("neutralize"))
             strategy = None
             if bool(payload.get("llm")):
                 strategy = create_llm_strategy(
@@ -239,9 +240,14 @@ class DashboardState:
                     provider=str(payload.get("provider", "auto")),
                     api_base=payload.get("api_base") or None,
                     api_key=payload.get("api_key") or None,
+                    include_neutralized=include_neutralized,
                 )
-            strategy = strategy or DeterministicProposalStrategy()
-            config = AgentConfig(rounds=rounds, batch_size=batch_size)
+            strategy = strategy or DeterministicProposalStrategy(include_neutralized=include_neutralized)
+            config = AgentConfig(
+                rounds=rounds,
+                batch_size=batch_size,
+                include_neutralized=include_neutralized,
+            )
             run_research(panel, config=config, strategy=strategy, output_dir=output_dir, data_source=source)
             with self.lock:
                 self.jobs[job_id].update(

@@ -14,12 +14,17 @@ from .factors import FactorSpec, build_candidate_catalog
 class DeterministicProposalStrategy:
     """Explore the safe factor template space with feedback-guided ordering."""
 
-    def __init__(self, windows: tuple[int, ...] = (3, 5, 10, 20, 40)) -> None:
-        self.catalog = build_candidate_catalog(windows)
+    def __init__(
+        self,
+        windows: tuple[int, ...] = (3, 5, 10, 20, 40),
+        include_neutralized: bool = False,
+    ) -> None:
+        self.catalog = build_candidate_catalog(windows, include_neutralized=include_neutralized)
         self.by_signature = {spec.signature: spec for spec in self.catalog}
         self.by_family: dict[str, list[FactorSpec]] = defaultdict(list)
         for spec in self.catalog:
-            self.by_family[spec.family].append(spec)
+            mode = "neu" if spec.neutralized else "raw"
+            self.by_family[f"{spec.family}:{mode}"].append(spec)
 
     def propose(self, batch_size: int, history: list[FactorResult]) -> list[FactorSpec]:
         tried = {item.spec.signature for item in history}
@@ -29,9 +34,10 @@ class DeterministicProposalStrategy:
 
         family_best: dict[str, FactorResult] = {}
         for item in history:
-            best = family_best.get(item.spec.family)
+            mode = "neu" if item.spec.neutralized else "raw"
+            best = family_best.get(f"{item.spec.family}:{mode}")
             if best is None or item.score > best.score:
-                family_best[item.spec.family] = item
+                family_best[f"{item.spec.family}:{mode}"] = item
 
         def family_priority(family: str) -> float:
             if family not in family_best:
@@ -66,7 +72,8 @@ class DeterministicProposalStrategy:
             chosen = max(candidates, key=lambda pair: (pair[1], pair[0].name))[0]
             selected.append(chosen)
             selected_signatures.add(chosen.signature)
-            used_family_count[chosen.family] += 1
+            chosen_group = chosen.family + (":neu" if chosen.neutralized else ":raw")
+            used_family_count[chosen_group] += 1
 
         return selected
 
@@ -96,9 +103,10 @@ class LLMProposalStrategy(DeterministicProposalStrategy):
         api_key: str,
         api_style: str = "chat_completions",
         windows: tuple[int, ...] = (3, 5, 10, 20, 40),
+        include_neutralized: bool = False,
         timeout: int = 60,
     ) -> None:
-        super().__init__(windows=windows)
+        super().__init__(windows=windows, include_neutralized=include_neutralized)
         self.model = model
         self.api_base = api_base.rstrip("/")
         self.api_key = api_key
@@ -118,12 +126,15 @@ class LLMProposalStrategy(DeterministicProposalStrategy):
             }
             for item in top
         ]
-        families = sorted(self.by_family)
+        families = sorted({spec.family for spec in self.catalog})
+        variants = ["raw", "neutralized"]
         prompt = (
             "You are a quantitative factor research agent. Choose the next factor candidates. "
-            "Return strict JSON only with key candidates, where each item has family, window and rationale. "
+            "Return strict JSON only with key candidates, where each item has family, window, "
+            "neutralized (boolean), and rationale. "
             f"Allowed families: {families}. Allowed windows: {sorted({s.window for s in self.catalog})}. "
-            f"Choose at most {batch_size} candidates. Avoid duplicate family/window pairs. "
+            f"Allowed variants: {variants}. "
+            f"Choose at most {batch_size} candidates. Avoid duplicate family/window/variant combinations. "
             f"Previous experiment summary: {json.dumps(summaries, ensure_ascii=False)}"
         )
 
@@ -165,7 +176,9 @@ class LLMProposalStrategy(DeterministicProposalStrategy):
                 window = int(item.get("window"))
             except (TypeError, ValueError):
                 continue
-            spec = self.by_signature.get(f"{family}:{window}")
+            neutralized = bool(item.get("neutralized", False))
+            mode = "neutralized" if neutralized else "raw"
+            spec = self.by_signature.get(f"{family}:{window}:{mode}")
             if spec is None:
                 continue
             rationale = str(item.get("rationale") or spec.rationale)
@@ -198,6 +211,7 @@ def create_llm_strategy(
     provider: str = "auto",
     api_base: str | None = None,
     api_key: str | None = None,
+    include_neutralized: bool = False,
 ) -> LLMProposalStrategy | None:
     """Create an OpenAI-compatible proposer, including native DeepSeek support.
 
@@ -220,7 +234,12 @@ def create_llm_strategy(
             return None
         api_base = api_base or os.environ.get("RDAGENT_WIN_API_BASE") or "https://api.deepseek.com/v1"
         model = model or os.environ.get("RDAGENT_WIN_MODEL") or "deepseek-chat"
-        return LLMProposalStrategy(model=model, api_base=api_base, api_key=api_key)
+        return LLMProposalStrategy(
+            model=model,
+            api_base=api_base,
+            api_key=api_key,
+            include_neutralized=include_neutralized,
+        )
 
     api_key = generic_key
     if not api_key:
@@ -229,4 +248,9 @@ def create_llm_strategy(
         "OPENAI_API_BASE", "https://api.openai.com/v1"
     )
     model = model or os.environ.get("RDAGENT_WIN_MODEL") or os.environ.get("CHAT_MODEL", "gpt-4o-mini")
-    return LLMProposalStrategy(model=model, api_base=api_base, api_key=api_key)
+    return LLMProposalStrategy(
+        model=model,
+        api_base=api_base,
+        api_key=api_key,
+        include_neutralized=include_neutralized,
+    )

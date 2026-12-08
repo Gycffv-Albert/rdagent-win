@@ -28,6 +28,7 @@ class AgentConfig:
     min_coverage: float = 0.60
     quantile: float = 0.20
     min_ic_days: int = 10
+    include_neutralized: bool = False
 
 
 def _fmt(value: float, digits: int = 4) -> str:
@@ -45,6 +46,7 @@ def _flatten_result(item: FactorResult) -> dict:
         "oriented_formula": item.oriented_formula,
         "direction": item.direction,
         "complexity": item.spec.complexity,
+        "neutralized": item.spec.neutralized,
         "score": item.score,
         "accepted": item.accepted,
         "reason": item.reason,
@@ -102,14 +104,15 @@ def _build_summary(
         "",
         "## Top 因子",
         "",
-        "| 排名 | 因子 | 方向 | 训练IC | 验证IC | 测试IC | 验证ICIR(年化) | 验证多空年化 | 换手 | 得分 | 通过 |",
-        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
+        "| 排名 | 因子 | 中性化 | 方向 | 训练IC | 验证IC | 测试IC | 验证ICIR(年化) | 验证多空年化 | 换手 | 得分 | 通过 |",
+        "|---:|---|:---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
     ]
     for rank, item in enumerate(ranked[: config.top_n], start=1):
         lines.append(
-            "| {rank} | {name} | {direction} | {train_ic} | {valid_ic} | {test_ic} | {icir} | {ls} | {turnover} | {score} | {accepted} |".format(
+            "| {rank} | {name} | {neutralized} | {direction} | {train_ic} | {valid_ic} | {test_ic} | {icir} | {ls} | {turnover} | {score} | {accepted} |".format(
                 rank=rank,
                 name=item.spec.name,
+                neutralized="是" if item.spec.neutralized else "否",
                 direction=item.direction,
                 train_ic=_fmt(item.train.ic_mean),
                 valid_ic=_fmt(item.valid.ic_mean),
@@ -129,6 +132,7 @@ def _build_summary(
                 f"### {item.spec.name}",
                 "",
                 f"- 家族：`{item.spec.family}`",
+                f"- 中性化：{'是' if item.spec.neutralized else '否'}",
                 f"- 原始公式：`{item.spec.formula}`",
                 f"- 方向调整：`{item.oriented_formula}`",
                 f"- 研究逻辑：{item.spec.rationale}",
@@ -173,7 +177,7 @@ def run_research(
 ) -> tuple[Path, list[FactorResult]]:
     """Run the Windows-native hypothesis -> experiment -> feedback loop."""
     config = config or AgentConfig()
-    strategy = strategy or DeterministicProposalStrategy()
+    strategy = strategy or DeterministicProposalStrategy(include_neutralized=config.include_neutralized)
     eval_config = EvaluationConfig(
         horizon=config.horizon,
         train_ratio=config.train_ratio,
@@ -271,4 +275,3 @@ def run_research(
     summary = _build_summary(panel, config, history, data_source)
     (run_dir / "summary.md").write_text(summary, encoding="utf-8")
     return run_dir, ranked
-

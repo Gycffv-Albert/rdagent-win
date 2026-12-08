@@ -64,6 +64,7 @@ class FactorResult:
             "oriented_formula": self.oriented_formula,
             "direction": self.direction,
             "complexity": self.spec.complexity,
+            "neutralized": self.spec.neutralized,
             "score": self.score,
             "accepted": self.accepted,
             "reason": self.reason,

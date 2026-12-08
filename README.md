@@ -89,6 +89,14 @@ date,instrument,close
 date,instrument,open,high,low,close,volume,amount
 ```
 
+使用规模、换手率和中性化因子时，还需要：
+
+```text
+float_mv      流通市值，建议单位为万元
+turnover      换手率
+amount        成交额
+```
+
 示例：
 
 ```csv
@@ -205,8 +213,13 @@ DEEPSEEK_API_KEY
 `--provider auto` 是默认值。只设置 `DEEPSEEK_API_KEY` 时，系统会自动选择 DeepSeek、`deepseek-chat` 和官方 API 地址。
 ## 因子家族
 
-当前内置：
+当前内置 17 个原始因子家族：
 
+- Log market cap：对数流通市值
+- Market-cap rank：截面市值分位
+- Turnover：平均换手率
+- Turnover volatility：换手率波动
+- Amount liquidity：成交额流动性
 - Momentum：价格动量/反转
 - Volatility：已实现波动率
 - Volume shock：异常成交量
@@ -220,7 +233,26 @@ DEEPSEEK_API_KEY
 - Price-volume correlation：价量相关性
 - High-low breakout：阶段高低点突破
 
-每个家族会测试 `3/5/10/20/40` 日窗口。
+每个家族会测试 `3/5/10/20/40` 日窗口，共 85 个原始候选。
+
+## 市值/流动性中性化
+
+使用 `--neutralize` 后，程序会为非规模因子额外生成中性化版本：
+
+```text
+factor_residual = factor - beta_size * log(float_mv)
+                       - beta_liquidity * log1p(amount)
+```
+
+回归按每个交易日分别做横截面估计，只使用当日已知的流通市值和成交额，不引入未来数据。
+
+```powershell
+.\run.cmd mine --data data\your_panel.csv --rounds 10 --batch-size 10 --neutralize
+```
+
+网页界面也可以勾选“市值 / 流动性中性化”。启用后候选数量从 85 增加到 145，其中 60 个是原始价量因子的中性化版本。
+
+规模、市值分位、换手率和成交额流动性本身不再重复做中性化。
 
 ## 评估方法
 
@@ -287,7 +319,7 @@ rdagent-win demo
 这是研究原型，不是可交易策略生成器。正式使用前必须补充：
 
 - 交易成本、滑点和冲击成本；
-- 行业、市值和风格中性化；
+- 行业中性化和更严格的风格中性化；
 - 数据泄漏与未来函数检查；
 - 多重检验和过拟合控制；
 - 不同市场阶段的稳健性检验；

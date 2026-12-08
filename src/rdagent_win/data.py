@@ -8,14 +8,39 @@ import pandas as pd
 
 COLUMN_ALIASES = {
     "date": {"date", "datetime", "trade_date", "trading_date", "日期", "交易日期"},
-    "instrument": {"instrument", "symbol", "ticker", "code", "证券代码", "股票代码", "标的"},
+    "instrument": {"instrument", "symbol", "ticker", "code", "ts_code", "证券代码", "股票代码", "标的"},
     "open": {"open", "open_price", "开盘", "开盘价"},
     "high": {"high", "high_price", "最高", "最高价"},
     "low": {"low", "low_price", "最低", "最低价"},
     "close": {"close", "close_price", "收盘", "收盘价"},
     "volume": {"volume", "vol", "成交量"},
-    "amount": {"amount", "turnover", "成交额", "成交金额"},
+    "amount": {"amount", "成交额", "成交金额"},
+    "turnover": {"turnover", "turnover_rate", "turn", "换手率"},
+    "float_mv": {"float_mv", "float_mv_10k", "流通市值"},
+    "market_cap_rank": {"market_cap_rank", "mv_rank", "市值排名"},
+    "raw_close": {"raw_close", "unadjusted_close", "不复权收盘价"},
+    "outstanding_share": {"outstanding_share", "float_shares", "流通股本"},
+    "adj_factor": {"adj_factor", "复权因子"},
+    "trade_status": {"trade_status", "交易状态"},
+    "pre_close": {"pre_close", "前收盘"},
+    "pct_chg": {"pct_chg", "涨跌幅"},
+    "eligible_count": {"eligible_count"},
+    "selected_count": {"selected_count"},
 }
+
+OPTIONAL_COLUMNS = [
+    "turnover",
+    "float_mv",
+    "market_cap_rank",
+    "raw_close",
+    "outstanding_share",
+    "adj_factor",
+    "trade_status",
+    "pre_close",
+    "pct_chg",
+    "eligible_count",
+    "selected_count",
+]
 
 
 def _canonicalize_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -51,7 +76,7 @@ def load_panel(path: str | Path) -> pd.DataFrame:
 
     df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.normalize()
     df["instrument"] = df["instrument"].astype(str)
-    for col in ("open", "high", "low", "close", "volume", "amount"):
+    for col in ("open", "high", "low", "close", "volume", "amount", *OPTIONAL_COLUMNS):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
@@ -66,6 +91,18 @@ def load_panel(path: str | Path) -> pd.DataFrame:
     if "amount" not in df.columns:
         df["amount"] = df["close"] * df["volume"]
 
+    # Derive turnover when it is not present in the source panel.
+    # volume is normally in hands (100 shares); float_mv is stored in 10k CNY.
+    if "turnover" not in df.columns:
+        if "float_mv" in df.columns and "raw_close" in df.columns:
+            float_shares = df["float_mv"] * 10000.0 / df["raw_close"].replace(0, np.nan)
+            df["turnover"] = df["volume"] * 100.0 / float_shares.replace(0, np.nan)
+        elif "outstanding_share" in df.columns:
+            df["turnover"] = df["volume"] * 100.0 / df["outstanding_share"].replace(0, np.nan)
+
+    if "market_cap_rank" not in df.columns and "float_mv" in df.columns:
+        df["market_cap_rank"] = df.groupby("date")["float_mv"].rank(method="min")
+
     df["high"] = df[["high", "open", "close"]].max(axis=1)
     df["low"] = df[["low", "open", "close"]].min(axis=1)
     df = df.dropna(subset=["date", "instrument", "close"])
@@ -73,6 +110,7 @@ def load_panel(path: str | Path) -> pd.DataFrame:
     df = df.drop_duplicates(["date", "instrument"], keep="last")
     df = df.sort_values(["date", "instrument"]).set_index(["date", "instrument"])
     keep = ["open", "high", "low", "close", "volume", "amount"]
+    keep.extend([col for col in OPTIONAL_COLUMNS if col in df.columns])
     df = df[keep]
     if len(df) == 0:
         raise ValueError("No valid rows remain after data cleaning.")
@@ -107,6 +145,9 @@ def generate_demo_panel(
     volume = base_volume[None, :] * np.exp(0.75 * signal + volume_noise)
 
     close = 100.0 * np.exp(np.cumsum(returns, axis=0))
+    float_shares = rng.uniform(1e9, 1e10, n_instruments)
+    float_mv = close * float_shares[None, :] / 10000.0
+    turnover = volume * 100.0 / float_shares[None, :]
     prev_close = np.vstack([close[:1], close[:-1]])
     gap = rng.normal(0.0, 0.0025, (n_periods, n_instruments))
     open_price = prev_close * np.exp(gap)
@@ -127,8 +168,14 @@ def generate_demo_panel(
                 "close": close[:, j],
                 "volume": volume[:, j],
                 "amount": volume[:, j] * close[:, j],
+                "raw_close": close[:, j],
+                "float_mv": float_mv[:, j],
+                "outstanding_share": float_shares[j],
+                "turnover": turnover[:, j],
+                "adj_factor": 1.0,
             }
         )
         rows.append(frame)
     panel = pd.concat(rows, ignore_index=True)
+    panel["market_cap_rank"] = panel.groupby("date")["float_mv"].rank(method="min")
     return panel.sort_values(["date", "instrument"]).reset_index(drop=True)

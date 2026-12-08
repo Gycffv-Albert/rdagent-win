@@ -27,6 +27,7 @@ def _agent_config(args: argparse.Namespace) -> AgentConfig:
         min_coverage=args.min_coverage,
         quantile=args.quantile,
         min_ic_days=args.min_ic_days,
+        include_neutralized=args.neutralize,
     )
 
 
@@ -39,11 +40,16 @@ def _new_output(prefix: str, output: str | None) -> Path:
 
 def _strategy(args: argparse.Namespace):
     if args.llm:
-        strategy = create_llm_strategy(model=args.model, provider=args.provider, api_base=args.api_base)
+        strategy = create_llm_strategy(
+            model=args.model,
+            provider=args.provider,
+            api_base=args.api_base,
+            include_neutralized=args.neutralize,
+        )
         if strategy is None:
             print("[warning] --llm requested but no API key was found; using deterministic mode.")
-        return strategy or DeterministicProposalStrategy()
-    return DeterministicProposalStrategy()
+        return strategy or DeterministicProposalStrategy(include_neutralized=args.neutralize)
+    return DeterministicProposalStrategy(include_neutralized=args.neutralize)
 
 
 def _print_finish(output_dir: Path, ranked) -> None:
@@ -132,6 +138,11 @@ def _add_agent_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", type=str, default=None, help="LLM model name")
     parser.add_argument("--provider", choices=["auto", "openai", "deepseek"], default="auto", help="LLM provider")
     parser.add_argument("--api-base", type=str, default=None, help="OpenAI-compatible API base URL")
+    parser.add_argument(
+        "--neutralize",
+        action="store_true",
+        help="include size/liquidity-neutralized variants of non-size factors",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:

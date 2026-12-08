@@ -8,6 +8,11 @@ import pandas as pd
 
 WINDOWS = (3, 5, 10, 20, 40)
 FAMILY_RATIONALE = {
+    "log_market_cap": "对数流通市值刻画规模风格和小市值风险溢价。",
+    "market_cap_rank": "截面市值分位衡量股票在当日的相对规模。",
+    "turnover": "换手率衡量交易活跃度和投资者关注度。",
+    "turnover_volatility": "换手率波动刻画关注度和交易活跃度的不稳定性。",
+    "amount_liquidity": "成交额是日频流动性和交易容量的直接代理。",
     "momentum": "价格趋势或短期反转可能延续到下一期收益。",
     "volatility": "低波动或高波动状态可能对应不同的横截面风险溢价。",
     "volume_shock": "异常成交量可能反映信息扩散、关注度或流动性冲击。",
@@ -22,6 +27,11 @@ FAMILY_RATIONALE = {
     "high_low_breakout": "接近阶段高点的价格可能反映突破或拥挤状态。",
 }
 COMPLEXITY = {
+    "log_market_cap": 1,
+    "market_cap_rank": 1,
+    "turnover": 1,
+    "turnover_volatility": 2,
+    "amount_liquidity": 1,
     "momentum": 1,
     "volatility": 1,
     "volume_shock": 1,
@@ -35,6 +45,13 @@ COMPLEXITY = {
     "price_volume_corr": 3,
     "high_low_breakout": 2,
 }
+NON_NEUTRALIZABLE_FAMILIES = {
+    "log_market_cap",
+    "market_cap_rank",
+    "turnover",
+    "turnover_volatility",
+    "amount_liquidity",
+}
 
 
 @dataclass(frozen=True)
@@ -45,10 +62,12 @@ class FactorSpec:
     formula: str
     rationale: str
     complexity: int
+    neutralized: bool = False
 
     @property
     def signature(self) -> str:
-        return f"{self.family}:{self.window}"
+        mode = "neutralized" if self.neutralized else "raw"
+        return f"{self.family}:{self.window}:{mode}"
 
 
 def _rolling_stat(series: pd.Series, window: int, stat: str) -> pd.Series:
@@ -66,8 +85,66 @@ def _returns(panel: pd.DataFrame) -> pd.Series:
     return panel["close"].groupby(level="instrument", group_keys=False).pct_change(fill_method=None)
 
 
-def build_candidate_catalog(windows: tuple[int, ...] = WINDOWS) -> list[FactorSpec]:
+def _require_column(panel: pd.DataFrame, column: str, family: str) -> pd.Series:
+    if column not in panel.columns:
+        raise ValueError(f"Factor family '{family}' requires column '{column}' in the input panel.")
+    return panel[column]
+
+
+def neutralize_factor(panel: pd.DataFrame, factor: pd.Series) -> pd.Series:
+    """Cross-sectionally residualize a factor against size and liquidity.
+
+    For each trading date, the factor is regressed on log float market value,
+    log amount and an intercept. Only same-day information is used.
+    """
+    float_mv = _require_column(panel, "float_mv", "neutralization").replace(0, np.nan)
+    amount = _require_column(panel, "amount", "neutralization").replace(0, np.nan)
+    log_size = np.log(float_mv)
+    log_amount = np.log1p(amount)
+
+    residual = pd.Series(np.nan, index=panel.index, dtype=float, name=factor.name)
+    for _, index in panel.groupby(level="date").groups.items():
+        y = factor.loc[index].to_numpy(dtype=float)
+        size = log_size.loc[index].to_numpy(dtype=float)
+        liquidity = log_amount.loc[index].to_numpy(dtype=float)
+        valid = np.isfinite(y) & np.isfinite(size) & np.isfinite(liquidity)
+        if int(valid.sum()) < 10:
+            continue
+
+        size_clean = size[valid]
+        liquidity_clean = liquidity[valid]
+        size_std = float(np.std(size_clean))
+        liquidity_std = float(np.std(liquidity_clean))
+        if size_std <= 0 or liquidity_std <= 0:
+            continue
+
+        design = np.column_stack(
+            [
+                np.ones(int(valid.sum())),
+                (size_clean - float(np.mean(size_clean))) / size_std,
+                (liquidity_clean - float(np.mean(liquidity_clean))) / liquidity_std,
+            ]
+        )
+        target = y[valid]
+        coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
+        fitted = design @ coefficients
+        values = np.full(len(y), np.nan)
+        values[valid] = target - fitted
+        residual.loc[index] = values
+
+    return residual.replace([np.inf, -np.inf], np.nan)
+
+
+def build_candidate_catalog(
+    windows: tuple[int, ...] = WINDOWS,
+    include_neutralized: bool = False,
+) -> list[FactorSpec]:
     builders = {
+        "log_market_cap": ("logmv", lambda w: f"rolling_mean(log(float_mv), {w})"),
+        "market_cap_rank": ("mvrank", lambda w: f"rolling_mean(cs_pct_rank(float_mv), {w})"),
+        "turnover": ("turn", lambda w: f"rolling_mean(turnover, {w})"),
+        "turnover_volatility": ("turnvol", lambda w: f"rolling_std(turnover, {w})"),
+        "amount_liquidity": ("amtliq", lambda w: f"rolling_mean(log1p(amount), {w})"),
         "momentum": ("mom", lambda w: f"close / close.shift({w}) - 1"),
         "volatility": ("vol", lambda w: f"rolling_std(return, {w})"),
         "volume_shock": ("vshock", lambda w: f"volume / rolling_mean(volume, {w}) - 1"),
@@ -84,16 +161,29 @@ def build_candidate_catalog(windows: tuple[int, ...] = WINDOWS) -> list[FactorSp
     catalog: list[FactorSpec] = []
     for family, (prefix, formula_fn) in builders.items():
         for window in windows:
+            raw_formula = formula_fn(window)
             catalog.append(
                 FactorSpec(
                     family=family,
                     window=window,
                     name=f"{prefix}_{window}",
-                    formula=formula_fn(window),
+                    formula=raw_formula,
                     rationale=FAMILY_RATIONALE[family],
                     complexity=COMPLEXITY[family],
                 )
             )
+            if include_neutralized and family not in NON_NEUTRALIZABLE_FAMILIES:
+                catalog.append(
+                    FactorSpec(
+                        family=family,
+                        window=window,
+                        name=f"{prefix}_{window}_neu",
+                        formula=f"neutralize({raw_formula}; size=log(float_mv), liquidity=log1p(amount))",
+                        rationale=FAMILY_RATIONALE[family] + " 已对市值和成交额流动性做截面中性化。",
+                        complexity=COMPLEXITY[family] + 2,
+                        neutralized=True,
+                    )
+                )
     return catalog
 
 
@@ -105,7 +195,22 @@ def compute_factor(panel: pd.DataFrame, spec: FactorSpec) -> pd.Series:
     ret = _returns(panel)
     w = spec.window
 
-    if spec.family == "momentum":
+    if spec.family == "log_market_cap":
+        float_mv = _require_column(panel, "float_mv", spec.family).replace(0, np.nan)
+        values = _rolling_mean(np.log(float_mv), w)
+    elif spec.family == "market_cap_rank":
+        float_mv = _require_column(panel, "float_mv", spec.family).replace(0, np.nan)
+        cross_rank = float_mv.groupby(level="date").rank(method="average", pct=True)
+        values = _rolling_mean(cross_rank, w)
+    elif spec.family == "turnover":
+        turnover = _require_column(panel, "turnover", spec.family)
+        values = _rolling_mean(turnover, w)
+    elif spec.family == "turnover_volatility":
+        turnover = _require_column(panel, "turnover", spec.family)
+        values = _rolling_stat(turnover, w, "std")
+    elif spec.family == "amount_liquidity":
+        values = _rolling_mean(np.log1p(amount), w)
+    elif spec.family == "momentum":
         values = close.groupby(level="instrument", group_keys=False).pct_change(w, fill_method=None)
     elif spec.family == "volatility":
         values = ret.groupby(level="instrument", group_keys=False).transform(
@@ -144,4 +249,7 @@ def compute_factor(panel: pd.DataFrame, spec: FactorSpec) -> pd.Series:
         raise ValueError(f"Unknown factor family: {spec.family}")
 
     values = pd.Series(values, index=panel.index, name=spec.name, dtype=float)
-    return values.replace([np.inf, -np.inf], np.nan)
+    values = values.replace([np.inf, -np.inf], np.nan)
+    if spec.neutralized:
+        values = neutralize_factor(panel, values)
+    return values

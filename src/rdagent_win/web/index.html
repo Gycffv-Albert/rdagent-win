@@ -46,6 +46,10 @@
             <input id="useLlm" type="checkbox">
             <span>使用 LLM 提议</span>
           </label>
+          <label class="check-row">
+            <input id="neutralize" type="checkbox">
+            <span>市值 / 流动性中性化</span>
+          </label>
           <label id="providerField" class="hidden">
             服务商
             <select id="provider">
@@ -131,6 +135,7 @@
                 <th>#</th>
                 <th>因子</th>
                 <th>家族</th>
+                <th>中性化</th>
                 <th>方向</th>
                 <th>训练 IC</th>
                 <th>验证 IC</th>

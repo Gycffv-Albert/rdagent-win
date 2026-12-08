@@ -6,6 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+import pandas as pd
+
 from rdagent_win.agent import AgentConfig, run_research
 from rdagent_win.data import generate_demo_panel, load_panel
 from rdagent_win.evaluation import EvaluationConfig, evaluate_factor
@@ -27,11 +30,49 @@ class FactorAgentSmokeTest(unittest.TestCase):
 
     def test_catalog_and_factor_compute(self) -> None:
         catalog = build_candidate_catalog()
-        self.assertGreaterEqual(len(catalog), 50)
+        self.assertGreaterEqual(len(catalog), 80)
+        for family in (
+            "log_market_cap",
+            "market_cap_rank",
+            "turnover",
+            "turnover_volatility",
+            "amount_liquidity",
+        ):
+            spec = next(item for item in catalog if item.family == family and item.window == 10)
+            factor = compute_factor(self.panel, spec)
+            self.assertEqual(len(factor), len(self.panel))
+            self.assertGreater(factor.notna().mean(), 0.5, family)
+
         spec = next(item for item in catalog if item.family == "volume_shock" and item.window == 10)
         factor = compute_factor(self.panel, spec)
         self.assertEqual(len(factor), len(self.panel))
         self.assertGreater(factor.notna().mean(), 0.5)
+
+    def test_extended_columns_are_preserved(self) -> None:
+        for column in ("turnover", "float_mv", "market_cap_rank", "raw_close", "adj_factor"):
+            self.assertIn(column, self.panel.columns)
+
+    def test_neutralized_factor_has_low_size_exposure(self) -> None:
+        catalog = build_candidate_catalog(include_neutralized=True)
+        neutralized = next(
+            item for item in catalog if item.family == "momentum" and item.window == 10 and item.neutralized
+        )
+        factor = compute_factor(self.panel, neutralized)
+        frame = pd.DataFrame(
+            {
+                "factor": factor,
+                "size": np.log(self.panel["float_mv"].replace(0, np.nan)),
+                "liquidity": np.log1p(self.panel["amount"].replace(0, np.nan)),
+            }
+        ).dropna()
+        correlations = []
+        for _, group in frame.groupby(level="date"):
+            if len(group) >= 10:
+                corr = group["factor"].corr(group["size"])
+                if pd.notna(corr):
+                    correlations.append(corr)
+        self.assertGreater(len(correlations), 0)
+        self.assertLess(abs(float(np.mean(correlations))), 0.02)
 
     def test_single_factor_evaluation(self) -> None:
         spec = FactorSpec(
