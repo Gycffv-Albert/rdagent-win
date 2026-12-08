@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .agent import AgentConfig, run_research
 from .data import generate_demo_panel, load_panel
+from .generation import MutationProposalStrategy, create_dsl_llm_strategy
 from .proposal import DeterministicProposalStrategy, create_llm_strategy
 
 
@@ -28,6 +29,8 @@ def _agent_config(args: argparse.Namespace) -> AgentConfig:
         quantile=args.quantile,
         min_ic_days=args.min_ic_days,
         include_neutralized=args.neutralize,
+        generator=args.generator,
+        dedup_threshold=args.dedup_threshold,
     )
 
 
@@ -39,6 +42,18 @@ def _new_output(prefix: str, output: str | None) -> Path:
 
 
 def _strategy(args: argparse.Namespace):
+    if args.generator == "dsl":
+        if args.llm:
+            strategy = create_dsl_llm_strategy(
+                model=args.model,
+                provider=args.provider,
+                api_base=args.api_base,
+                include_neutralized=args.neutralize,
+            )
+            if strategy is None:
+                print("[warning] --llm requested but no API key was found; using DSL mutation mode.")
+            return strategy or MutationProposalStrategy(include_neutralized=args.neutralize)
+        return MutationProposalStrategy(include_neutralized=args.neutralize)
     if args.llm:
         strategy = create_llm_strategy(
             model=args.model,
@@ -47,10 +62,9 @@ def _strategy(args: argparse.Namespace):
             include_neutralized=args.neutralize,
         )
         if strategy is None:
-            print("[warning] --llm requested but no API key was found; using deterministic mode.")
+            print("[warning] --llm requested but no API key was found; using template mode.")
         return strategy or DeterministicProposalStrategy(include_neutralized=args.neutralize)
     return DeterministicProposalStrategy(include_neutralized=args.neutralize)
-
 
 def _print_finish(output_dir: Path, ranked) -> None:
     best = ranked[0]
@@ -138,6 +152,18 @@ def _add_agent_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", type=str, default=None, help="LLM model name")
     parser.add_argument("--provider", choices=["auto", "openai", "deepseek"], default="auto", help="LLM provider")
     parser.add_argument("--api-base", type=str, default=None, help="OpenAI-compatible API base URL")
+    parser.add_argument(
+        "--generator",
+        choices=["template", "dsl"],
+        default="dsl",
+        help="factor generator: fixed templates or open-ended safe DSL mutation",
+    )
+    parser.add_argument(
+        "--dedup-threshold",
+        type=float,
+        default=0.95,
+        help="reject a factor when absolute correlation with an existing signal exceeds this threshold",
+    )
     parser.add_argument(
         "--neutralize",
         action="store_true",

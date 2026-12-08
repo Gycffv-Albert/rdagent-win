@@ -24,6 +24,7 @@ COLUMN_ALIASES = {
     "trade_status": {"trade_status", "交易状态"},
     "pre_close": {"pre_close", "前收盘"},
     "pct_chg": {"pct_chg", "涨跌幅"},
+    "pb": {"pb", "pb_mrq", "pb_new", "市净率"},
     "eligible_count": {"eligible_count"},
     "selected_count": {"selected_count"},
 }
@@ -38,6 +39,7 @@ OPTIONAL_COLUMNS = [
     "trade_status",
     "pre_close",
     "pct_chg",
+    "pb",
     "eligible_count",
     "selected_count",
 ]
@@ -173,6 +175,7 @@ def generate_demo_panel(
                 "outstanding_share": float_shares[j],
                 "turnover": turnover[:, j],
                 "adj_factor": 1.0,
+                "pb": np.exp(0.25 * signal[:, j] + rng.normal(0.0, 0.12, n_periods)),
             }
         )
         rows.append(frame)

@@ -48,6 +48,8 @@ class FactorResult:
     train: PeriodMetrics
     valid: PeriodMetrics
     test: PeriodMetrics
+    duplicate_of: str | None = None
+    max_correlation: float | None = None
 
     @property
     def oriented_formula(self) -> str:
@@ -68,6 +70,8 @@ class FactorResult:
             "score": self.score,
             "accepted": self.accepted,
             "reason": self.reason,
+            "duplicate_of": self.duplicate_of,
+            "max_correlation": self.max_correlation,
             "train": self.train.to_dict(),
             "valid": self.valid.to_dict(),
             "test": self.test.to_dict(),
@@ -239,4 +243,3 @@ def evaluate_factor(
         ),
         oriented,
     )
-

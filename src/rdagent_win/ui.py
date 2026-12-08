@@ -16,6 +16,7 @@ import pandas as pd
 
 from .agent import AgentConfig, run_research
 from .data import generate_demo_panel, load_panel
+from .generation import MutationProposalStrategy, create_dsl_llm_strategy
 from .proposal import DeterministicProposalStrategy, create_llm_strategy
 
 
@@ -233,20 +234,38 @@ class DashboardState:
             panel = load_panel(source)
 
             include_neutralized = bool(payload.get("neutralize"))
+            generator = str(payload.get("generator", "dsl")).lower()
+            if generator not in {"dsl", "template"}:
+                generator = "dsl"
             strategy = None
             if bool(payload.get("llm")):
-                strategy = create_llm_strategy(
-                    model=payload.get("model") or None,
-                    provider=str(payload.get("provider", "auto")),
-                    api_base=payload.get("api_base") or None,
-                    api_key=payload.get("api_key") or None,
-                    include_neutralized=include_neutralized,
+                if generator == "dsl":
+                    strategy = create_dsl_llm_strategy(
+                        model=payload.get("model") or None,
+                        provider=str(payload.get("provider", "auto")),
+                        api_base=payload.get("api_base") or None,
+                        api_key=payload.get("api_key") or None,
+                        include_neutralized=include_neutralized,
+                    )
+                else:
+                    strategy = create_llm_strategy(
+                        model=payload.get("model") or None,
+                        provider=str(payload.get("provider", "auto")),
+                        api_base=payload.get("api_base") or None,
+                        api_key=payload.get("api_key") or None,
+                        include_neutralized=include_neutralized,
+                    )
+            if strategy is None:
+                strategy = (
+                    MutationProposalStrategy(include_neutralized=include_neutralized)
+                    if generator == "dsl"
+                    else DeterministicProposalStrategy(include_neutralized=include_neutralized)
                 )
-            strategy = strategy or DeterministicProposalStrategy(include_neutralized=include_neutralized)
             config = AgentConfig(
                 rounds=rounds,
                 batch_size=batch_size,
                 include_neutralized=include_neutralized,
+                generator=generator,
             )
             run_research(panel, config=config, strategy=strategy, output_dir=output_dir, data_source=source)
             with self.lock:

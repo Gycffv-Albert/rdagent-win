@@ -265,6 +265,7 @@ function renderTable() {
           <td><span class="factor-name">${escapeHtml(row.name)}</span></td>
           <td><span class="family-tag">${escapeHtml(row.family)}</span></td>
           <td>${String(row.neutralized).toLowerCase() === "true" ? "是" : "否"}</td>
+          <td>${row.duplicate_of ? `重复:${escapeHtml(row.duplicate_of)}` : "唯一"}</td>
           <td>${Number(row.direction) < 0 ? "反向" : "正向"}</td>
           <td>${fmt(row.train_ic)}</td>
           <td>${fmt(row.valid_ic)}</td>
@@ -276,7 +277,7 @@ function renderTable() {
     })
     .join("");
   if (!filtered.length) {
-    $("factorTableBody").innerHTML = '<tr><td colspan="11" style="text-align:center;color:#8ea0bd">没有匹配的因子</td></tr>';
+    $("factorTableBody").innerHTML = '<tr><td colspan="12" style="text-align:center;color:#8ea0bd">没有匹配的因子</td></tr>';
   }
 }
 
@@ -291,6 +292,7 @@ async function launchExperiment(event) {
   event.preventDefault();
   const payload = {
     mode: $("mode").value,
+    generator: $("generator").value,
     data: $("dataPath").value.trim(),
     rounds: Number($("rounds").value),
     batch_size: Number($("batchSize").value),

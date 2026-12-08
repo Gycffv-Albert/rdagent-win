@@ -5,11 +5,17 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .dsl import evaluate_expression, expression_hash
+
 
 WINDOWS = (3, 5, 10, 20, 40)
 FAMILY_RATIONALE = {
     "log_market_cap": "对数流通市值刻画规模风格和小市值风险溢价。",
     "market_cap_rank": "截面市值分位衡量股票在当日的相对规模。",
+    "pb_low": "低市净率因子：低 PB 可能对应估值折价和更高的预期收益。",
+    "pb_rank": "低 PB 的截面排名，降低行业和量纲差异。",
+    "pb_relative": "PB 相对自身历史均值的偏离，衡量历史估值分位。",
+    "pb_change": "PB 在窗口内的变化，衡量估值扩张或收缩。",
     "turnover": "换手率衡量交易活跃度和投资者关注度。",
     "turnover_volatility": "换手率波动刻画关注度和交易活跃度的不稳定性。",
     "amount_liquidity": "成交额是日频流动性和交易容量的直接代理。",
@@ -29,6 +35,10 @@ FAMILY_RATIONALE = {
 COMPLEXITY = {
     "log_market_cap": 1,
     "market_cap_rank": 1,
+    "pb_low": 1,
+    "pb_rank": 1,
+    "pb_relative": 2,
+    "pb_change": 1,
     "turnover": 1,
     "turnover_volatility": 2,
     "amount_liquidity": 1,
@@ -67,6 +77,8 @@ class FactorSpec:
     @property
     def signature(self) -> str:
         mode = "neutralized" if self.neutralized else "raw"
+        if self.family == "dsl":
+            return f"dsl:{expression_hash(self.formula)}:{mode}"
         return f"{self.family}:{self.window}:{mode}"
 
 
@@ -142,6 +154,10 @@ def build_candidate_catalog(
     builders = {
         "log_market_cap": ("logmv", lambda w: f"rolling_mean(log(float_mv), {w})"),
         "market_cap_rank": ("mvrank", lambda w: f"rolling_mean(cs_pct_rank(float_mv), {w})"),
+        "pb_low": ("pblow", lambda w: f"rolling_mean(-log(pb), {w})"),
+        "pb_rank": ("pbrank", lambda w: f"rolling_mean(cs_rank(-pb), {w})"),
+        "pb_relative": ("pbrel", lambda w: f"-(pb / rolling_mean(pb, {w}) - 1)"),
+        "pb_change": ("pbchg", lambda w: f"pb / pb.shift({w}) - 1"),
         "turnover": ("turn", lambda w: f"rolling_mean(turnover, {w})"),
         "turnover_volatility": ("turnvol", lambda w: f"rolling_std(turnover, {w})"),
         "amount_liquidity": ("amtliq", lambda w: f"rolling_mean(log1p(amount), {w})"),
@@ -195,13 +211,29 @@ def compute_factor(panel: pd.DataFrame, spec: FactorSpec) -> pd.Series:
     ret = _returns(panel)
     w = spec.window
 
-    if spec.family == "log_market_cap":
+    if spec.family == "dsl":
+        values = evaluate_expression(panel, spec.formula)
+    elif spec.family == "log_market_cap":
         float_mv = _require_column(panel, "float_mv", spec.family).replace(0, np.nan)
         values = _rolling_mean(np.log(float_mv), w)
     elif spec.family == "market_cap_rank":
         float_mv = _require_column(panel, "float_mv", spec.family).replace(0, np.nan)
         cross_rank = float_mv.groupby(level="date").rank(method="average", pct=True)
         values = _rolling_mean(cross_rank, w)
+    elif spec.family == "pb_low":
+        pb = _require_column(panel, "pb", spec.family)
+        values = _rolling_mean(-np.log(pb.where(pb > 0)), w)
+    elif spec.family == "pb_rank":
+        pb = _require_column(panel, "pb", spec.family)
+        cross_rank = (-pb.where(pb > 0)).groupby(level="date").rank(method="average", pct=True)
+        values = _rolling_mean(cross_rank, w)
+    elif spec.family == "pb_relative":
+        pb = _require_column(panel, "pb", spec.family).where(lambda x: x > 0)
+        baseline = _rolling_mean(pb, w)
+        values = -(pb / baseline - 1.0)
+    elif spec.family == "pb_change":
+        pb = _require_column(panel, "pb", spec.family).where(lambda x: x > 0)
+        values = pb.groupby(level="instrument", group_keys=False).pct_change(w, fill_method=None)
     elif spec.family == "turnover":
         turnover = _require_column(panel, "turnover", spec.family)
         values = _rolling_mean(turnover, w)

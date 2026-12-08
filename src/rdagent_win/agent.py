@@ -8,6 +8,7 @@ from typing import Protocol
 
 import pandas as pd
 
+from .dedup import FactorDeduplicator
 from .evaluation import EvaluationConfig, FactorResult, calculate_forward_returns, evaluate_factor
 from .factors import FactorSpec, compute_factor
 from .proposal import DeterministicProposalStrategy
@@ -29,6 +30,9 @@ class AgentConfig:
     quantile: float = 0.20
     min_ic_days: int = 10
     include_neutralized: bool = False
+    generator: str = "template"
+    dedup_threshold: float = 0.95
+    enable_dedup: bool = True
 
 
 def _fmt(value: float, digits: int = 4) -> str:
@@ -50,6 +54,8 @@ def _flatten_result(item: FactorResult) -> dict:
         "score": item.score,
         "accepted": item.accepted,
         "reason": item.reason,
+        "duplicate_of": item.duplicate_of,
+        "max_correlation": item.max_correlation,
         "train_ic": item.train.ic_mean,
         "train_icir_ann": item.train.icir_ann,
         "train_ls_annual": item.train.long_short_annual,
@@ -104,15 +110,16 @@ def _build_summary(
         "",
         "## Top 因子",
         "",
-        "| 排名 | 因子 | 中性化 | 方向 | 训练IC | 验证IC | 测试IC | 验证ICIR(年化) | 验证多空年化 | 换手 | 得分 | 通过 |",
-        "|---:|---|:---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
+        "| 排名 | 因子 | 中性化 | 去重 | 方向 | 训练IC | 验证IC | 测试IC | 验证ICIR(年化) | 验证多空年化 | 换手 | 得分 | 通过 |",
+        "|---:|---|:---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
     ]
     for rank, item in enumerate(ranked[: config.top_n], start=1):
         lines.append(
-            "| {rank} | {name} | {neutralized} | {direction} | {train_ic} | {valid_ic} | {test_ic} | {icir} | {ls} | {turnover} | {score} | {accepted} |".format(
+            "| {rank} | {name} | {neutralized} | {dedup} | {direction} | {train_ic} | {valid_ic} | {test_ic} | {icir} | {ls} | {turnover} | {score} | {accepted} |".format(
                 rank=rank,
                 name=item.spec.name,
                 neutralized="是" if item.spec.neutralized else "否",
+                dedup="重复" if item.duplicate_of else "唯一",
                 direction=item.direction,
                 train_ic=_fmt(item.train.ic_mean),
                 valid_ic=_fmt(item.valid.ic_mean),
@@ -177,7 +184,13 @@ def run_research(
 ) -> tuple[Path, list[FactorResult]]:
     """Run the Windows-native hypothesis -> experiment -> feedback loop."""
     config = config or AgentConfig()
-    strategy = strategy or DeterministicProposalStrategy(include_neutralized=config.include_neutralized)
+    if strategy is None:
+        if config.generator == "dsl":
+            from .generation import MutationProposalStrategy
+
+            strategy = MutationProposalStrategy(include_neutralized=config.include_neutralized)
+        else:
+            strategy = DeterministicProposalStrategy(include_neutralized=config.include_neutralized)
     eval_config = EvaluationConfig(
         horizon=config.horizon,
         train_ratio=config.train_ratio,
@@ -190,6 +203,7 @@ def run_research(
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = Path(output_dir) if output_dir else Path("runs") / f"factor-agent-{stamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
+    deduplicator = FactorDeduplicator(panel, threshold=config.dedup_threshold) if config.enable_dedup else None
 
     history: list[FactorResult] = []
     trace_path = run_dir / "trace.jsonl"
@@ -202,7 +216,19 @@ def run_research(
             round_results: list[FactorResult] = []
             print(f"\nRound {round_idx}/{config.rounds}: {len(proposals)} candidates")
             for spec in proposals:
-                result, _ = evaluate_factor(panel, spec, eval_config)
+                try:
+                    result, oriented_factor = evaluate_factor(panel, spec, eval_config)
+                except Exception as exc:
+                    print(f"  {spec.name:<12} ERROR {type(exc).__name__}: {exc}")
+                    continue
+                if deduplicator is not None:
+                    dedup = deduplicator.check(oriented_factor, result.spec.name)
+                    if dedup.duplicate:
+                        result.accepted = False
+                        result.duplicate_of = dedup.duplicate_of
+                        result.max_correlation = dedup.correlation
+                        result.reason = result.reason + f"；与 {dedup.duplicate_of} 高度相关({dedup.correlation:.3f})"
+                        result.score -= 1.0
                 round_results.append(result)
                 history.append(result)
                 print(

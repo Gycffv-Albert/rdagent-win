@@ -28,6 +28,13 @@
               <option value="mine">真实数据挖掘</option>
             </select>
           </label>
+          <label>
+            因子生成器
+            <select id="generator">
+              <option value="dsl" selected>开放式 DSL</option>
+              <option value="template">固定模板</option>
+            </select>
+          </label>
           <label id="dataField" class="hidden">
             数据文件
             <input id="dataPath" type="text" placeholder="C:\path\to\panel.csv">
@@ -136,6 +143,7 @@
                 <th>因子</th>
                 <th>家族</th>
                 <th>中性化</th>
+                <th>去重</th>
                 <th>方向</th>
                 <th>训练 IC</th>
                 <th>验证 IC</th>
