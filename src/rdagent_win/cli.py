@@ -153,6 +153,12 @@ def _add_agent_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--provider", choices=["auto", "openai", "deepseek"], default="auto", help="LLM provider")
     parser.add_argument("--api-base", type=str, default=None, help="OpenAI-compatible API base URL")
     parser.add_argument(
+        "--fee-rate",
+        type=float,
+        default=0.0001,
+        help="one-way transaction fee rate applied to both long and short legs",
+    )
+    parser.add_argument(
         "--generator",
         choices=["template", "dsl"],
         default="dsl",

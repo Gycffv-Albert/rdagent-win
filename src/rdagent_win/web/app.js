@@ -270,6 +270,9 @@ function renderTable() {
           <td>${fmt(row.train_ic)}</td>
           <td>${fmt(row.valid_ic)}</td>
           <td>${fmt(row.test_ic)}</td>
+          <td>${fmt(row.valid_gross_ls_annual, 2)}</td>
+          <td>${fmt(row.valid_cost_annual, 2)}</td>
+          <td>${fmt(row.valid_ls_annual, 2)}</td>
           <td>${fmt(row.valid_turnover, 2)}</td>
           <td>${fmt(row.score, 4)}</td>
           <td><span class="badge ${accepted ? "accepted" : "rejected"}">${accepted ? "通过" : "未通过"}</span></td>
@@ -277,7 +280,7 @@ function renderTable() {
     })
     .join("");
   if (!filtered.length) {
-    $("factorTableBody").innerHTML = '<tr><td colspan="12" style="text-align:center;color:#8ea0bd">没有匹配的因子</td></tr>';
+    $("factorTableBody").innerHTML = '<tr><td colspan="15" style="text-align:center;color:#8ea0bd">没有匹配的因子</td></tr>';
   }
 }
 
@@ -296,6 +299,7 @@ async function launchExperiment(event) {
     data: $("dataPath").value.trim(),
     rounds: Number($("rounds").value),
     batch_size: Number($("batchSize").value),
+    fee_rate: Number($("feeRate").value),
     llm: $("useLlm").checked,
     provider: $("provider").value,
     api_key: $("apiKey").value.trim(),

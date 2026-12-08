@@ -53,6 +53,10 @@
             <input id="useLlm" type="checkbox">
             <span>使用 LLM 提议</span>
           </label>
+          <label>
+            单边手续费率
+            <input id="feeRate" type="number" min="0" step="0.0001" value="0.0001">
+          </label>
           <label class="check-row">
             <input id="neutralize" type="checkbox">
             <span>市值 / 流动性中性化</span>
@@ -148,6 +152,9 @@
                 <th>训练 IC</th>
                 <th>验证 IC</th>
                 <th>测试 IC</th>
+                <th>毛多空</th>
+                <th>费用</th>
+                <th>净多空</th>
                 <th>换手</th>
                 <th>得分</th>
                 <th>状态</th>

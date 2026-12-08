@@ -16,6 +16,7 @@ class EvaluationConfig:
     min_coverage: float = 0.60
     quantile: float = 0.20
     min_ic_days: int = 10
+    fee_rate: float = 0.0001
 
 
 @dataclass
@@ -30,8 +31,14 @@ class PeriodMetrics:
     icir: float
     icir_ann: float
     hit_rate: float
+    gross_long_short_mean: float
+    gross_long_short_annual: float
+    transaction_cost_mean: float
+    transaction_cost_annual: float
     long_short_mean: float
     long_short_annual: float
+    long_turnover: float
+    short_turnover: float
     turnover: float
 
     def to_dict(self) -> dict:
@@ -77,10 +84,6 @@ class FactorResult:
             "test": self.test.to_dict(),
         }
 
-
-def _empty_metrics(start: str, end: str) -> PeriodMetrics:
-    nan = float("nan")
-    return PeriodMetrics(start, end, 0, 0, 0.0, nan, nan, nan, nan, nan, nan, nan, nan)
 
 
 def calculate_forward_returns(panel: pd.DataFrame, horizon: int) -> pd.Series:
@@ -138,7 +141,7 @@ def _period_metrics(
             0,
             valid_rows,
             coverage,
-            *([float("nan")] * 8),
+            *([float("nan")] * 14),
         )
 
     ic_mean = float(ic.mean())
@@ -147,28 +150,67 @@ def _period_metrics(
     icir_ann = icir * np.sqrt(252) if pd.notna(icir) else float("nan")
     hit_rate = float((ic > 0).mean())
 
-    spreads: list[float] = []
-    turnovers: list[float] = []
-    previous_top: set[str] = set()
+    gross_spreads: list[float] = []
+    net_spreads: list[float] = []
+    transaction_costs: list[float] = []
+    long_turnovers: list[float] = []
+    short_turnovers: list[float] = []
+    previous_long_weights: dict[str, float] | None = None
+    previous_short_weights: dict[str, float] | None = None
     clean = frame.dropna()
+
+    def equal_weights(group: pd.DataFrame) -> dict[str, float]:
+        instruments = group.index.get_level_values("instrument")
+        if len(instruments) == 0:
+            return {}
+        weight = 1.0 / len(instruments)
+        return {str(instrument): weight for instrument in instruments}
+
+    def one_way_turnover(
+        previous: dict[str, float] | None,
+        current: dict[str, float],
+    ) -> float:
+        if previous is None:
+            return 1.0
+        keys = set(previous) | set(current)
+        return 0.5 * sum(abs(current.get(key, 0.0) - previous.get(key, 0.0)) for key in keys)
+
     for _, group in clean.groupby(level="date", sort=True):
         if len(group) < 5:
             continue
         pct_rank = group["factor"].rank(method="first", pct=True)
-        bottom = group.loc[pct_rank <= config.quantile, "target"]
         top = group.loc[pct_rank > 1.0 - config.quantile, "target"]
-        if len(bottom) == 0 or len(top) == 0:
+        bottom = group.loc[pct_rank <= config.quantile, "target"]
+        if top.empty or bottom.empty:
             continue
-        spreads.append(float(top.mean() - bottom.mean()))
-        current_top = set(group.index[pct_rank > 1.0 - config.quantile].get_level_values("instrument"))
-        if previous_top:
-            union = previous_top | current_top
-            turnovers.append(1.0 - len(previous_top & current_top) / len(union) if union else 0.0)
-        previous_top = current_top
 
-    long_short_mean = float(np.mean(spreads)) if spreads else float("nan")
-    long_short_annual = long_short_mean * 252 if pd.notna(long_short_mean) else float("nan")
-    turnover = float(np.mean(turnovers)) if turnovers else float("nan")
+        long_group = group.loc[pct_rank > 1.0 - config.quantile]
+        short_group = group.loc[pct_rank <= config.quantile]
+        long_weights = equal_weights(long_group)
+        short_weights = equal_weights(short_group)
+        long_turnover = one_way_turnover(previous_long_weights, long_weights)
+        short_turnover = one_way_turnover(previous_short_weights, short_weights)
+        transaction_cost = config.fee_rate * (long_turnover + short_turnover)
+
+        gross_spread = float(top.mean() - bottom.mean())
+        gross_spreads.append(gross_spread)
+        transaction_costs.append(transaction_cost)
+        net_spreads.append(gross_spread - transaction_cost)
+        long_turnovers.append(long_turnover)
+        short_turnovers.append(short_turnover)
+        previous_long_weights = long_weights
+        previous_short_weights = short_weights
+
+    gross_mean = float(np.mean(gross_spreads)) if gross_spreads else float("nan")
+    net_mean = float(np.mean(net_spreads)) if net_spreads else float("nan")
+    cost_mean = float(np.mean(transaction_costs)) if transaction_costs else float("nan")
+    long_turnover_mean = float(np.mean(long_turnovers)) if long_turnovers else float("nan")
+    short_turnover_mean = float(np.mean(short_turnovers)) if short_turnovers else float("nan")
+    turnover = (
+        float(np.mean((np.asarray(long_turnovers) + np.asarray(short_turnovers)) / 2.0))
+        if long_turnovers
+        else float("nan")
+    )
     return PeriodMetrics(
         str(start.date()),
         str(end.date()),
@@ -180,11 +222,16 @@ def _period_metrics(
         icir,
         icir_ann,
         hit_rate,
-        long_short_mean,
-        long_short_annual,
+        gross_mean,
+        gross_mean * 252 if pd.notna(gross_mean) else float("nan"),
+        cost_mean,
+        cost_mean * 252 if pd.notna(cost_mean) else float("nan"),
+        net_mean,
+        net_mean * 252 if pd.notna(net_mean) else float("nan"),
+        long_turnover_mean,
+        short_turnover_mean,
         turnover,
     )
-
 
 def evaluate_factor(
     panel: pd.DataFrame,
@@ -210,6 +257,7 @@ def evaluate_factor(
         (stable_ic if pd.notna(stable_ic) else -999.0)
         + 0.15 * (train.ic_mean if pd.notna(train.ic_mean) else -999.0)
         + 0.01 * (valid.icir_ann if pd.notna(valid.icir_ann) else 0.0)
+        + 0.05 * (valid.long_short_annual if pd.notna(valid.long_short_annual) else 0.0)
         - 0.005 * (valid.turnover if pd.notna(valid.turnover) else 0.0)
         - 0.001 * spec.complexity
     )

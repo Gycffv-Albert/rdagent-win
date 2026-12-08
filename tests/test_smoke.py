@@ -93,6 +93,20 @@ class FactorAgentSmokeTest(unittest.TestCase):
         self.assertGreater(result.valid.days, 0)
         self.assertGreater(result.test.days, 0)
 
+    def test_fee_reduces_net_long_short_return(self) -> None:
+        spec = FactorSpec(
+            family="momentum",
+            window=5,
+            name="mom_5",
+            formula="close / close.shift(5) - 1",
+            rationale="test",
+            complexity=1,
+        )
+        no_fee, _ = evaluate_factor(self.panel, spec, EvaluationConfig(min_ic_days=5, fee_rate=0.0))
+        with_fee, _ = evaluate_factor(self.panel, spec, EvaluationConfig(min_ic_days=5, fee_rate=0.0001))
+        self.assertAlmostEqual(no_fee.valid.gross_long_short_annual, with_fee.valid.gross_long_short_annual)
+        self.assertGreater(with_fee.valid.transaction_cost_annual, 0)
+        self.assertLess(with_fee.valid.long_short_annual, no_fee.valid.long_short_annual)
     def test_deepseek_strategy_detection(self) -> None:
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True):
             strategy = create_llm_strategy()

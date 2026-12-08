@@ -359,6 +359,40 @@ factor_residual = factor - beta_size * log(float_mv)
 
 规模、市值分位、换手率和成交额流动性本身不再重复做中性化。
 
+## 交易手续费
+
+默认单边手续费率为：
+
+```text
+0.0001（万分之一）
+```
+
+多头和空头两边分别计费：
+
+```text
+每日费用 = 手续费率 × (多头单边换手 + 空头单边换手)
+净多空收益 = 毛多空收益 - 每日费用
+```
+
+可通过命令行调整：
+
+```powershell
+.\run.cmd mine --data data\your_panel.csv --fee-rate 0.0001
+```
+
+网页界面中也可以直接填写“单边手续费率”。
+
+结果中会分别输出：
+
+```text
+gross long-short return
+transaction cost
+net long-short return
+long turnover
+short turnover
+```
+
+注意：当前只统一计入单边手续费，未额外区分印花税、融券费、滑点和冲击成本。
 ## 评估方法
 
 默认按时间切分：
