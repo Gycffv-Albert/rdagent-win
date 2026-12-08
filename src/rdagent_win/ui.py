@@ -136,41 +136,40 @@ def load_run_detail(runs_dir: str | Path, run_id: str) -> dict:
 def load_factor_series(runs_dir: str | Path, run_id: str) -> dict:
     run_dir = _safe_run_dir(Path(runs_dir), run_id)
     path = run_dir / "best_factor.csv"
+    empty = {"dates": [], "return_daily": [], "return_cumulative": [], "factor_mean": []}
     if not path.exists():
-        return {"dates": [], "long_short_daily": [], "long_short_cumulative": [], "factor_mean": []}
+        return empty
     frame = pd.read_csv(path, encoding="utf-8-sig")
-    required = {"date", "factor", "forward_return"}
+    required = {"date", "factor", "execution_return"}
     if not required.issubset(frame.columns):
-        return {"dates": [], "long_short_daily": [], "long_short_cumulative": [], "factor_mean": []}
+        return empty
 
     dates: list[str] = []
-    spreads: list[float] = []
+    daily_returns: list[float] = []
     factor_means: list[float] = []
     for date, group in frame.groupby("date", sort=True):
-        clean = group[["factor", "forward_return"]].dropna()
+        clean = group[["factor", "execution_return"]].dropna()
         if clean.empty:
             continue
         ranks = clean["factor"].rank(method="first", pct=True)
-        top = clean.loc[ranks > 0.8, "forward_return"]
-        bottom = clean.loc[ranks <= 0.2, "forward_return"]
-        if top.empty or bottom.empty:
+        top = clean.loc[ranks > 0.8, "execution_return"]
+        if top.empty:
             continue
         dates.append(str(date))
-        spreads.append(float(top.mean() - bottom.mean()))
+        daily_returns.append(float(top.mean()))
         factor_means.append(float(clean["factor"].mean()))
 
     cumulative: list[float] = []
     total = 0.0
-    for spread in spreads:
-        total += spread
+    for value in daily_returns:
+        total += value
         cumulative.append(total)
     return {
         "dates": dates,
-        "long_short_daily": [round(value, 8) for value in spreads],
-        "long_short_cumulative": [round(value, 8) for value in cumulative],
+        "return_daily": [round(value, 8) for value in daily_returns],
+        "return_cumulative": [round(value, 8) for value in cumulative],
         "factor_mean": [round(value, 8) for value in factor_means],
     }
-
 
 class DashboardState:
     def __init__(self, runs_dir: str | Path) -> None:
@@ -266,6 +265,8 @@ class DashboardState:
                 batch_size=batch_size,
                 include_neutralized=include_neutralized,
                 generator=generator,
+                fee_rate=float(payload.get("fee_rate", 0.0001)),
+                exit_mode=str(payload.get("exit_mode", "next_open")),
             )
             run_research(panel, config=config, strategy=strategy, output_dir=output_dir, data_source=source)
             with self.lock:

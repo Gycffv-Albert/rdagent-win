@@ -22,9 +22,12 @@ class FactorDeduplicator:
         threshold: float = 0.95,
         max_dates: int = 80,
         max_instruments: int = 80,
+        end_date: pd.Timestamp | None = None,
     ) -> None:
         self.threshold = threshold
         dates = pd.DatetimeIndex(panel.index.get_level_values("date").unique()).sort_values()
+        if end_date is not None:
+            dates = dates[dates <= pd.Timestamp(end_date)]
         if len(dates) > max_dates:
             positions = np.linspace(0, len(dates) - 1, max_dates, dtype=int)
             dates = dates[np.unique(positions)]

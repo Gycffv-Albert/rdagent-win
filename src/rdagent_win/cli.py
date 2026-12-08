@@ -31,6 +31,9 @@ def _agent_config(args: argparse.Namespace) -> AgentConfig:
         include_neutralized=args.neutralize,
         generator=args.generator,
         dedup_threshold=args.dedup_threshold,
+        fee_rate=args.fee_rate,
+        entry_delay=args.entry_delay,
+        exit_mode=args.exit_mode,
     )
 
 
@@ -152,11 +155,18 @@ def _add_agent_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", type=str, default=None, help="LLM model name")
     parser.add_argument("--provider", choices=["auto", "openai", "deepseek"], default="auto", help="LLM provider")
     parser.add_argument("--api-base", type=str, default=None, help="OpenAI-compatible API base URL")
+    parser.add_argument("--entry-delay", type=int, default=1, help="trading days from signal close to entry open")
+    parser.add_argument(
+        "--exit-mode",
+        choices=["next_open", "next_close"],
+        default="next_open",
+        help="exit at the open or close one trading day after entry",
+    )
     parser.add_argument(
         "--fee-rate",
         type=float,
         default=0.0001,
-        help="one-way transaction fee rate applied to both long and short legs",
+        help="one-way transaction fee rate applied to each buy or sell trade",
     )
     parser.add_argument(
         "--generator",

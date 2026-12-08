@@ -11,7 +11,7 @@ import pandas as pd
 
 from rdagent_win.agent import AgentConfig, run_research
 from rdagent_win.data import generate_demo_panel, load_panel
-from rdagent_win.evaluation import EvaluationConfig, evaluate_factor
+from rdagent_win.evaluation import EvaluationConfig, calculate_execution_returns, evaluate_factor
 from rdagent_win.factors import FactorSpec, build_candidate_catalog, compute_factor
 from rdagent_win.proposal import create_llm_strategy
 
@@ -93,7 +93,7 @@ class FactorAgentSmokeTest(unittest.TestCase):
         self.assertGreater(result.valid.days, 0)
         self.assertGreater(result.test.days, 0)
 
-    def test_fee_reduces_net_long_short_return(self) -> None:
+    def test_fee_reduces_net_return(self) -> None:
         spec = FactorSpec(
             family="momentum",
             window=5,
@@ -104,9 +104,24 @@ class FactorAgentSmokeTest(unittest.TestCase):
         )
         no_fee, _ = evaluate_factor(self.panel, spec, EvaluationConfig(min_ic_days=5, fee_rate=0.0))
         with_fee, _ = evaluate_factor(self.panel, spec, EvaluationConfig(min_ic_days=5, fee_rate=0.0001))
-        self.assertAlmostEqual(no_fee.valid.gross_long_short_annual, with_fee.valid.gross_long_short_annual)
+        self.assertAlmostEqual(no_fee.valid.gross_return_annual, with_fee.valid.gross_return_annual)
         self.assertGreater(with_fee.valid.transaction_cost_annual, 0)
-        self.assertLess(with_fee.valid.long_short_annual, no_fee.valid.long_short_annual)
+        self.assertLess(with_fee.valid.net_return_annual, no_fee.valid.net_return_annual)
+
+    def test_execution_return_timing(self) -> None:
+        index = pd.MultiIndex.from_product(
+            [pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"]), ["A"]]
+        )
+        index.names = ["date", "instrument"]
+        panel = pd.DataFrame(
+            {"open": [10.0, 10.5, 11.0], "close": [10.2, 10.7, 11.5]},
+            index=index,
+        )
+        next_open = calculate_execution_returns(panel, entry_delay=1, exit_mode="next_open")
+        next_close = calculate_execution_returns(panel, entry_delay=1, exit_mode="next_close")
+        self.assertAlmostEqual(next_open.iloc[0], 11.0 / 10.5 - 1.0)
+        self.assertAlmostEqual(next_close.iloc[0], 11.5 / 10.5 - 1.0)
+
     def test_deepseek_strategy_detection(self) -> None:
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True):
             strategy = create_llm_strategy()

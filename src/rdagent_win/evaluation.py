@@ -17,6 +17,8 @@ class EvaluationConfig:
     quantile: float = 0.20
     min_ic_days: int = 10
     fee_rate: float = 0.0001
+    entry_delay: int = 1
+    exit_mode: str = "next_open"
 
 
 @dataclass
@@ -31,14 +33,12 @@ class PeriodMetrics:
     icir: float
     icir_ann: float
     hit_rate: float
-    gross_long_short_mean: float
-    gross_long_short_annual: float
+    gross_return_mean: float
+    gross_return_annual: float
     transaction_cost_mean: float
     transaction_cost_annual: float
-    long_short_mean: float
-    long_short_annual: float
-    long_turnover: float
-    short_turnover: float
+    net_return_mean: float
+    net_return_annual: float
     turnover: float
 
     def to_dict(self) -> dict:
@@ -86,11 +86,26 @@ class FactorResult:
 
 
 
-def calculate_forward_returns(panel: pd.DataFrame, horizon: int) -> pd.Series:
-    close = panel["close"]
-    future_close = close.groupby(level="instrument", group_keys=False).shift(-horizon)
-    return (future_close / close - 1.0).rename("forward_return")
+def calculate_execution_returns(
+    panel: pd.DataFrame,
+    entry_delay: int = 1,
+    exit_mode: str = "next_open",
+) -> pd.Series:
+    """Return the tradable return after a close-time signal.
 
+    Signal at close t -> entry at open t+entry_delay.
+    Exit at t+entry_delay+1 open or close.
+    """
+    if entry_delay < 1:
+        raise ValueError("entry_delay must be at least 1.")
+    if exit_mode not in {"next_open", "next_close"}:
+        raise ValueError("exit_mode must be 'next_open' or 'next_close'.")
+
+    grouped = panel.groupby(level="instrument", group_keys=False)
+    entry_price = panel["open"].groupby(level="instrument", group_keys=False).shift(-entry_delay)
+    exit_series = panel["open"] if exit_mode == "next_open" else panel["close"]
+    exit_price = exit_series.groupby(level="instrument", group_keys=False).shift(-(entry_delay + 1))
+    return (exit_price / entry_price - 1.0).rename("execution_return")
 
 def split_dates(panel: pd.DataFrame, config: EvaluationConfig) -> tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp, pd.Timestamp]:
     dates = pd.DatetimeIndex(panel.index.get_level_values("date").unique()).sort_values()
@@ -141,7 +156,7 @@ def _period_metrics(
             0,
             valid_rows,
             coverage,
-            *([float("nan")] * 14),
+            *([float("nan")] * 12),
         )
 
     ic_mean = float(ic.mean())
@@ -150,21 +165,12 @@ def _period_metrics(
     icir_ann = icir * np.sqrt(252) if pd.notna(icir) else float("nan")
     hit_rate = float((ic > 0).mean())
 
-    gross_spreads: list[float] = []
-    net_spreads: list[float] = []
+    gross_returns: list[float] = []
+    net_returns: list[float] = []
     transaction_costs: list[float] = []
-    long_turnovers: list[float] = []
-    short_turnovers: list[float] = []
-    previous_long_weights: dict[str, float] | None = None
-    previous_short_weights: dict[str, float] | None = None
+    turnovers: list[float] = []
+    previous_weights: dict[str, float] | None = None
     clean = frame.dropna()
-
-    def equal_weights(group: pd.DataFrame) -> dict[str, float]:
-        instruments = group.index.get_level_values("instrument")
-        if len(instruments) == 0:
-            return {}
-        weight = 1.0 / len(instruments)
-        return {str(instrument): weight for instrument in instruments}
 
     def one_way_turnover(
         previous: dict[str, float] | None,
@@ -179,38 +185,26 @@ def _period_metrics(
         if len(group) < 5:
             continue
         pct_rank = group["factor"].rank(method="first", pct=True)
-        top = group.loc[pct_rank > 1.0 - config.quantile, "target"]
-        bottom = group.loc[pct_rank <= config.quantile, "target"]
-        if top.empty or bottom.empty:
+        selected = group.loc[pct_rank > 1.0 - config.quantile]
+        if selected.empty:
             continue
-
-        long_group = group.loc[pct_rank > 1.0 - config.quantile]
-        short_group = group.loc[pct_rank <= config.quantile]
-        long_weights = equal_weights(long_group)
-        short_weights = equal_weights(short_group)
-        long_turnover = one_way_turnover(previous_long_weights, long_weights)
-        short_turnover = one_way_turnover(previous_short_weights, short_weights)
-        transaction_cost = config.fee_rate * (long_turnover + short_turnover)
-
-        gross_spread = float(top.mean() - bottom.mean())
-        gross_spreads.append(gross_spread)
+        instruments = selected.index.get_level_values("instrument")
+        weight = 1.0 / len(instruments)
+        current_weights = {str(instrument): weight for instrument in instruments}
+        turnover = one_way_turnover(previous_weights, current_weights)
+        traded_fraction = 1.0 if previous_weights is None else 2.0 * turnover
+        transaction_cost = config.fee_rate * traded_fraction
+        gross_return = float(selected["target"].mean())
+        gross_returns.append(gross_return)
         transaction_costs.append(transaction_cost)
-        net_spreads.append(gross_spread - transaction_cost)
-        long_turnovers.append(long_turnover)
-        short_turnovers.append(short_turnover)
-        previous_long_weights = long_weights
-        previous_short_weights = short_weights
+        net_returns.append(gross_return - transaction_cost)
+        turnovers.append(turnover)
+        previous_weights = current_weights
 
-    gross_mean = float(np.mean(gross_spreads)) if gross_spreads else float("nan")
-    net_mean = float(np.mean(net_spreads)) if net_spreads else float("nan")
+    gross_mean = float(np.mean(gross_returns)) if gross_returns else float("nan")
+    net_mean = float(np.mean(net_returns)) if net_returns else float("nan")
     cost_mean = float(np.mean(transaction_costs)) if transaction_costs else float("nan")
-    long_turnover_mean = float(np.mean(long_turnovers)) if long_turnovers else float("nan")
-    short_turnover_mean = float(np.mean(short_turnovers)) if short_turnovers else float("nan")
-    turnover = (
-        float(np.mean((np.asarray(long_turnovers) + np.asarray(short_turnovers)) / 2.0))
-        if long_turnovers
-        else float("nan")
-    )
+    turnover_mean = float(np.mean(turnovers)) if turnovers else float("nan")
     return PeriodMetrics(
         str(start.date()),
         str(end.date()),
@@ -228,9 +222,7 @@ def _period_metrics(
         cost_mean * 252 if pd.notna(cost_mean) else float("nan"),
         net_mean,
         net_mean * 252 if pd.notna(net_mean) else float("nan"),
-        long_turnover_mean,
-        short_turnover_mean,
-        turnover,
+        turnover_mean,
     )
 
 def evaluate_factor(
@@ -240,7 +232,7 @@ def evaluate_factor(
 ) -> tuple[FactorResult, pd.Series]:
     config = config or EvaluationConfig()
     factor = compute_factor(panel, spec)
-    target = calculate_forward_returns(panel, config.horizon)
+    target = calculate_execution_returns(panel, config.entry_delay, config.exit_mode)
     train_start, train_end, valid_start, valid_end = split_dates(panel, config)
     test_start = valid_end + pd.offsets.BDay(1)
 
@@ -257,7 +249,7 @@ def evaluate_factor(
         (stable_ic if pd.notna(stable_ic) else -999.0)
         + 0.15 * (train.ic_mean if pd.notna(train.ic_mean) else -999.0)
         + 0.01 * (valid.icir_ann if pd.notna(valid.icir_ann) else 0.0)
-        + 0.05 * (valid.long_short_annual if pd.notna(valid.long_short_annual) else 0.0)
+        + 0.05 * (valid.net_return_annual if pd.notna(valid.net_return_annual) else 0.0)
         - 0.005 * (valid.turnover if pd.notna(valid.turnover) else 0.0)
         - 0.001 * spec.complexity
     )

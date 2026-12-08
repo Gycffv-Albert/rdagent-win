@@ -202,7 +202,7 @@ function renderIcChart(rows) {
 
 function renderEquityChart(series) {
   const container = $("equityChart");
-  const values = series?.long_short_cumulative || [];
+  const values = series?.return_cumulative || [];
   const dates = series?.dates || [];
   if (!values.length || values.length !== dates.length) {
     container.className = "line-chart empty-state";
@@ -246,7 +246,7 @@ function renderEquityChart(series) {
       <circle cx="${x(values.length - 1)}" cy="${y(last)}" r="4" fill="#8ff7dc" stroke="#0b1020" stroke-width="2"/>
       ${labels}
     </svg>`;
-  $("seriesLegend").innerHTML = `<span>累计多空收益 ${fmt(last, 4)}</span><span style="color:#58a6ff">共 ${values.length} 个交易日</span>`;
+  $("seriesLegend").innerHTML = `<span>累计多头收益 ${fmt(last, 4)}</span><span style="color:#58a6ff">共 ${values.length} 个交易日</span>`;
 }
 
 function renderTable() {
@@ -270,9 +270,9 @@ function renderTable() {
           <td>${fmt(row.train_ic)}</td>
           <td>${fmt(row.valid_ic)}</td>
           <td>${fmt(row.test_ic)}</td>
-          <td>${fmt(row.valid_gross_ls_annual, 2)}</td>
+          <td>${fmt(row.valid_gross_return_annual, 2)}</td>
           <td>${fmt(row.valid_cost_annual, 2)}</td>
-          <td>${fmt(row.valid_ls_annual, 2)}</td>
+          <td>${fmt(row.valid_net_return_annual, 2)}</td>
           <td>${fmt(row.valid_turnover, 2)}</td>
           <td>${fmt(row.score, 4)}</td>
           <td><span class="badge ${accepted ? "accepted" : "rejected"}">${accepted ? "通过" : "未通过"}</span></td>
@@ -300,6 +300,7 @@ async function launchExperiment(event) {
     rounds: Number($("rounds").value),
     batch_size: Number($("batchSize").value),
     fee_rate: Number($("feeRate").value),
+    exit_mode: $("exitMode").value,
     llm: $("useLlm").checked,
     provider: $("provider").value,
     api_key: $("apiKey").value.trim(),

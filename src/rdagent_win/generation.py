@@ -233,7 +233,6 @@ class DSLLLMProposalStrategy(MutationProposalStrategy):
                 "expression": item.spec.formula,
                 "train_ic": round(item.train.ic_mean, 4) if pd.notna(item.train.ic_mean) else None,
                 "valid_ic": round(item.valid.ic_mean, 4) if pd.notna(item.valid.ic_mean) else None,
-                "test_ic": round(item.test.ic_mean, 4) if pd.notna(item.test.ic_mean) else None,
                 "score": round(item.score, 4),
                 "accepted": item.accepted,
                 "reason": item.reason,

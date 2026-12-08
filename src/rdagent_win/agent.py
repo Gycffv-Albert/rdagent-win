@@ -9,7 +9,7 @@ from typing import Protocol
 import pandas as pd
 
 from .dedup import FactorDeduplicator
-from .evaluation import EvaluationConfig, FactorResult, calculate_forward_returns, evaluate_factor
+from .evaluation import EvaluationConfig, FactorResult, calculate_execution_returns, evaluate_factor, split_dates
 from .factors import FactorSpec, compute_factor
 from .proposal import DeterministicProposalStrategy
 
@@ -34,6 +34,8 @@ class AgentConfig:
     dedup_threshold: float = 0.95
     enable_dedup: bool = True
     fee_rate: float = 0.0001
+    entry_delay: int = 1
+    exit_mode: str = "next_open"
 
 
 def _fmt(value: float, digits: int = 4) -> str:
@@ -59,24 +61,22 @@ def _flatten_result(item: FactorResult) -> dict:
         "max_correlation": item.max_correlation,
         "train_ic": item.train.ic_mean,
         "train_icir_ann": item.train.icir_ann,
-        "train_gross_ls_annual": item.train.gross_long_short_annual,
+        "train_gross_return_annual": item.train.gross_return_annual,
         "train_cost_annual": item.train.transaction_cost_annual,
-        "train_ls_annual": item.train.long_short_annual,
+        "train_net_return_annual": item.train.net_return_annual,
         "valid_ic": item.valid.ic_mean,
         "valid_icir_ann": item.valid.icir_ann,
         "valid_hit_rate": item.valid.hit_rate,
-        "valid_gross_ls_annual": item.valid.gross_long_short_annual,
+        "valid_gross_return_annual": item.valid.gross_return_annual,
         "valid_cost_annual": item.valid.transaction_cost_annual,
-        "valid_ls_annual": item.valid.long_short_annual,
-        "valid_long_turnover": item.valid.long_turnover,
-        "valid_short_turnover": item.valid.short_turnover,
+        "valid_net_return_annual": item.valid.net_return_annual,
         "valid_turnover": item.valid.turnover,
         "valid_coverage": item.valid.coverage,
         "test_ic": item.test.ic_mean,
         "test_icir_ann": item.test.icir_ann,
-        "test_gross_ls_annual": item.test.gross_long_short_annual,
+        "test_gross_return_annual": item.test.gross_return_annual,
         "test_cost_annual": item.test.transaction_cost_annual,
-        "test_ls_annual": item.test.long_short_annual,
+        "test_net_return_annual": item.test.net_return_annual,
         "test_hit_rate": item.test.hit_rate,
         "test_turnover": item.test.turnover,
         "test_coverage": item.test.coverage,
@@ -117,10 +117,12 @@ def _build_summary(
         f"- 候选因子总数：{len(history)}",
         f"- 通过筛选因子数：{len(accepted)}",
         f"- 单边手续费率：{config.fee_rate:.6f}",
+        "- 策略：仅做多",
+        f"- 执行：收盘后信号，T+1 开盘买入，T+2 {('开盘' if config.exit_mode == 'next_open' else '收盘')}卖出",
         "",
         "## Top 因子",
         "",
-        "| 排名 | 因子 | 中性化 | 去重 | 方向 | 训练IC | 验证IC | 测试IC | 验证ICIR(年化) | 验证毛多空 | 验证费用 | 验证净多空 | 换手 | 得分 | 通过 |",
+        "| 排名 | 因子 | 中性化 | 去重 | 方向 | 训练IC | 验证IC | 测试IC | 验证ICIR(年化) | 验证毛收益 | 验证费用 | 验证净收益 | 换手 | 得分 | 通过 |",
         "|---:|---|:---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
     ]
     for rank, item in enumerate(ranked[: config.top_n], start=1):
@@ -135,9 +137,9 @@ def _build_summary(
                 valid_ic=_fmt(item.valid.ic_mean),
                 test_ic=_fmt(item.test.ic_mean),
                 icir=_fmt(item.valid.icir_ann, 2),
-                gross_ls=_fmt(item.valid.gross_long_short_annual, 2),
+                gross_ls=_fmt(item.valid.gross_return_annual, 2),
                 cost=_fmt(item.valid.transaction_cost_annual, 2),
-                net_ls=_fmt(item.valid.long_short_annual, 2),
+                net_ls=_fmt(item.valid.net_return_annual, 2),
                 turnover=_fmt(item.valid.turnover, 2),
                 score=_fmt(item.score),
                 accepted="是" if item.accepted else "否",
@@ -180,7 +182,7 @@ def _build_summary(
             "",
             "- 测试集结果只用于报告，不参与候选排序和筛选。",
             "- 当前实现使用安全 DSL 和固定模板，不执行任意 Python 代码。",
-            "- 结果来自日频截面 IC 和多空分组的简化评估，不等同于可交易策略。",
+            "- 结果来自日频截面的只做多简化评估，不等同于可交易策略。",
             "- 实盘前仍需检查交易成本、滑点、容量、行业/市值暴露、数据泄漏和样本外稳定性。",
         ]
     )
@@ -211,12 +213,19 @@ def run_research(
         quantile=config.quantile,
         min_ic_days=config.min_ic_days,
         fee_rate=config.fee_rate,
+        entry_delay=config.entry_delay,
+        exit_mode=config.exit_mode,
     )
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = Path(output_dir) if output_dir else Path("runs") / f"factor-agent-{stamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    deduplicator = FactorDeduplicator(panel, threshold=config.dedup_threshold) if config.enable_dedup else None
+    _, _, _, valid_end_date = split_dates(panel, eval_config)
+    deduplicator = (
+        FactorDeduplicator(panel, threshold=config.dedup_threshold, end_date=valid_end_date)
+        if config.enable_dedup
+        else None
+    )
 
     history: list[FactorResult] = []
     trace_path = run_dir / "trace.jsonl"
@@ -305,7 +314,7 @@ def run_research(
     best_frame = pd.DataFrame(
         {
             "factor": best_factor,
-            "forward_return": calculate_forward_returns(panel, config.horizon),
+            "execution_return": calculate_execution_returns(panel, config.entry_delay, config.exit_mode),
         }
     )
     best_frame.index.names = ["date", "instrument"]

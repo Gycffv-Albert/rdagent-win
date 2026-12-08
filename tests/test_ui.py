@@ -42,7 +42,7 @@ class DashboardDataTest(unittest.TestCase):
     def test_factor_series(self) -> None:
         series = load_factor_series(self.runs_dir, "test-run")
         self.assertGreater(len(series["dates"]), 0)
-        self.assertEqual(len(series["dates"]), len(series["long_short_cumulative"]))
+        self.assertEqual(len(series["dates"]), len(series["return_cumulative"]))
 
     def test_rejects_path_traversal(self) -> None:
         with self.assertRaises(ValueError):

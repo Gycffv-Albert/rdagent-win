@@ -11,6 +11,7 @@ import pandas as pd
 from rdagent_win.agent import AgentConfig, run_research
 from rdagent_win.data import generate_demo_panel, load_panel
 from rdagent_win.dedup import FactorDeduplicator
+from rdagent_win.evaluation import EvaluationConfig, evaluate_factor
 from rdagent_win.dsl import canonicalize_expression, evaluate_expression
 from rdagent_win.factors import build_candidate_catalog, compute_factor
 from rdagent_win.generation import DSLLLMProposalStrategy, MutationProposalStrategy
@@ -95,13 +96,24 @@ class DSLFactorTest(unittest.TestCase):
             api_base="https://example.test/v1",
             api_key="fake-key",
         )
-        with patch("rdagent_win.generation.urllib.request.urlopen", return_value=FakeResponse()):
-            specs = strategy.propose(1, [])
+        spec = build_candidate_catalog(windows=(5,))[0]
+        history, _ = evaluate_factor(self.panel, spec, EvaluationConfig(min_ic_days=5))
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["body"] = request.data
+            return FakeResponse()
+
+        with patch("rdagent_win.generation.urllib.request.urlopen", side_effect=fake_urlopen):
+            specs = strategy.propose(1, [history])
         self.assertEqual(len(specs), 1)
         self.assertEqual(specs[0].formula, "-1 * ts_std(ret, 5)")
+        self.assertNotIn(b"test_ic", captured["body"])
     def test_signal_deduplication(self) -> None:
         factor = evaluate_expression(self.panel, "-1 * ts_mean((high - low) / close, 5)")
-        dedup = FactorDeduplicator(self.panel, threshold=0.95)
+        cutoff = pd.DatetimeIndex(self.panel.index.get_level_values("date").unique()).sort_values()[120]
+        dedup = FactorDeduplicator(self.panel, threshold=0.95, end_date=cutoff)
+        self.assertTrue(all(date <= cutoff for date, _ in dedup.sample_by_date))
         first = dedup.check(factor, "first")
         second = dedup.check(factor * 2.0, "second")
         self.assertFalse(first.duplicate)
